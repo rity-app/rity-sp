@@ -15,7 +15,6 @@
     "scripts/**/*.{js,mjs}",
     "evals/**/*.ts"
   ],
-  "ignore": ["dist-embed/**"],
   "ignoreDependencies": ["@sveltejs/ts-content-mapper"],
   "ignoreBinaries": ["gitleaks", "trivy"]
 }
