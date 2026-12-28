@@ -42,7 +42,7 @@
     "@iconify-json/lucide": "^1.2.166",
     "@super-productivity/plugin-api": "^20.3.2",
     "@sveltejs/ts-content-mapper": "^0.2.1",
-    "@sveltejs/vite-plugin-svelte": "^7.3.3",
+    "@sveltejs/vite-plugin-svelte": "^7.4.0",
     "@testing-library/jest-dom": "^8.0.0",
     "@testing-library/svelte": "^5.4.2",
     "@types/jsdom": "^30.0.0",
