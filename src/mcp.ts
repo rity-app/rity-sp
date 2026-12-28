@@ -92,6 +92,59 @@ export async function invokeMcpStdio(
   return await activeMcpInvoke(req);
 }
 
+interface McpStdioSessionRequest {
+  command: string;
+  args?: string[];
+  method: string;
+  params?: Record<string, unknown>;
+  protocolVersion?: "2025-11-25" | "2026-07-28";
+  timeoutMs?: number;
+}
+
+interface McpStdioSessionResult {
+  ok: boolean;
+  result?: unknown;
+  error?: string;
+  errorCode?: number;
+  stderr?: string;
+  protocolVersion?: "2025-11-25" | "2026-07-28";
+  sessionKey?: string;
+}
+
+interface McpStdioSessionCloseRequest {
+  sessionKey?: string;
+  command?: string;
+  args?: string[];
+  protocolVersion?: "2025-11-25" | "2026-07-28";
+}
+
+interface McpStdioSessionInfo {
+  sessionKey: string;
+  command: string;
+  args: string[];
+  protocolVersion: "2025-11-25" | "2026-07-28";
+  initialized: boolean;
+  pid: number | null;
+}
+
+export interface McpStdioSessionBridge {
+  request: (req: McpStdioSessionRequest) => Promise<McpStdioSessionResult>;
+  close: (
+    req: McpStdioSessionCloseRequest,
+  ) => Promise<{ ok: boolean; closed: boolean; error?: string }>;
+  list: () => Promise<McpStdioSessionInfo[]>;
+}
+
+let activeMcpStdioSession: McpStdioSessionBridge | null = null;
+
+export function setMcpStdioSession(bridge: McpStdioSessionBridge | null): void {
+  activeMcpStdioSession = bridge;
+}
+
+export function getMcpStdioSession(): McpStdioSessionBridge | null {
+  return activeMcpStdioSession;
+}
+
 export function getMcpServersConfig(
   config: PluginConfig | null | undefined,
 ): string[] {

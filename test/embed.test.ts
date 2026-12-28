@@ -3,7 +3,12 @@ import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { CONFIG_SYNC_KEY } from "../src/config.ts";
 import { type HostAdapter, mountRity, VERSION } from "../src/embed.ts";
 import { getActiveHost } from "../src/host-adapter.ts";
-import { getMcpInvoke, invokeMcpStdio } from "../src/mcp.ts";
+import {
+  getMcpInvoke,
+  getMcpStdioSession,
+  invokeMcpStdio,
+  type McpStdioSessionBridge,
+} from "../src/mcp.ts";
 import { ui } from "../src/state.svelte.ts";
 
 function flushMicrotasks(): Promise<void> {
@@ -154,9 +159,15 @@ describe("@rity/embed mountRity", () => {
     const mockHost = createMockHost();
     const mockInvoke = vi.fn(async () => ({ ok: true, stdout: "ok" }));
 
+    const mockSession: McpStdioSessionBridge = {
+      request: vi.fn(async () => ({ ok: true, result: { tools: [] } })),
+      close: vi.fn(async () => ({ ok: true, closed: true })),
+      list: vi.fn(async () => []),
+    };
     const first = mountRity(container, {
       host: mockHost,
       mcpInvoke: mockInvoke,
+      mcpStdioSession: mockSession,
       theme: "dark",
     });
     await flushMicrotasks();
@@ -177,12 +188,14 @@ describe("@rity/embed mountRity", () => {
     first.unmount();
     expect(getActiveHost()).toBe(mockHost);
     expect(getMcpInvoke()).toBe(mockInvoke);
+    expect(getMcpStdioSession()).toBe(mockSession);
     expect(ui.isProcessing).toBe(true);
     expect(ui.streamingRun).toEqual(liveStream);
 
     const second = mountRity(container, {
       host: mockHost,
       mcpInvoke: mockInvoke,
+      mcpStdioSession: mockSession,
       theme: "dark",
     });
     await flushMicrotasks();
@@ -195,6 +208,7 @@ describe("@rity/embed mountRity", () => {
     second.unmount();
     expect(getActiveHost()).toBeNull();
     expect(getMcpInvoke()).toBeNull();
+    expect(getMcpStdioSession()).toBeNull();
     container.remove();
   });
 
@@ -254,10 +268,16 @@ describe("@rity/embed mountRity", () => {
         }),
     );
     const mockInvoke = vi.fn(async () => ({ ok: true, stdout: "ok" }));
+    const mockSession: McpStdioSessionBridge = {
+      request: vi.fn(async () => ({ ok: true, result: { tools: [] } })),
+      close: vi.fn(async () => ({ ok: true, closed: true })),
+      list: vi.fn(async () => []),
+    };
 
     const handle = mountRity(container, {
       host: mockHost,
       mcpInvoke: mockInvoke,
+      mcpStdioSession: mockSession,
       theme: "dark",
     });
     await flushMicrotasks();
@@ -274,6 +294,7 @@ describe("@rity/embed mountRity", () => {
     handle.unmount();
     expect(getActiveHost()).toBe(mockHost);
     expect(getMcpInvoke()).toBe(mockInvoke);
+    expect(getMcpStdioSession()).toBe(mockSession);
 
     resolveFetch(
       new Response(
@@ -298,6 +319,7 @@ describe("@rity/embed mountRity", () => {
     expect(ui.isProcessing).toBe(false);
     expect(getActiveHost()).toBeNull();
     expect(getMcpInvoke()).toBeNull();
+    expect(getMcpStdioSession()).toBeNull();
     container.remove();
   });
 });

@@ -32,7 +32,13 @@ import {
   type HostAdapter,
   setActiveHost,
 } from "./host-adapter.ts";
-import { type McpInvokeFn, setMcpInvoke, syncMcpServers } from "./mcp.ts";
+import {
+  type McpInvokeFn,
+  type McpStdioSessionBridge,
+  setMcpInvoke,
+  setMcpStdioSession,
+  syncMcpServers,
+} from "./mcp.ts";
 import { type MergeResult, mergeImportedConversations } from "./sessions.ts";
 import { resolveSlashCommand } from "./skills.ts";
 import {
@@ -136,6 +142,7 @@ function clearEmbeddedRefsIfIdle(): void {
     !ui.isProcessing
   ) {
     setMcpInvoke(null);
+    setMcpStdioSession(null);
     appHostAdapter = null;
     setActiveHost(null);
   }
@@ -1418,6 +1425,7 @@ export interface MountEmbeddedOptions {
   host: HostAdapter;
   theme?: "dark" | "light";
   mcpInvoke?: McpInvokeFn;
+  mcpStdioSession?: McpStdioSessionBridge;
 }
 
 export interface MountedRityHandle {
@@ -1492,6 +1500,7 @@ export function mountEmbeddedApp(
   setActiveHost(options.host);
   appHostAdapter = options.host;
   setMcpInvoke(options.mcpInvoke ?? null);
+  setMcpStdioSession(options.mcpStdioSession ?? null);
   const applyTheme = (t: "dark" | "light") => {
     target.dataset.theme = t;
   };
