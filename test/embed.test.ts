@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { CONFIG_SYNC_KEY } from "../src/config.ts";
 import { type HostAdapter, mountRity, VERSION } from "../src/embed.ts";
 import { getActiveHost } from "../src/host-adapter.ts";
 import { getMcpInvoke, invokeMcpStdio } from "../src/mcp.ts";
@@ -229,6 +230,74 @@ describe("@rity/embed mountRity", () => {
     await flushMicrotasks();
     expect(mockHost.workspace.getDayContext).not.toHaveBeenCalled();
     expect(mockHost.workspace.getTasks).not.toHaveBeenCalled();
+    container.remove();
+  });
+
+  it("clears host and mcpInvoke once an in-flight turn completes after unmount", async () => {
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    let resolveFetch!: (res: Response) => void;
+    const mockHost = createMockHost();
+    await mockHost.storage.set(
+      JSON.stringify({
+        provider: "custom",
+        baseUrl: "http://127.0.0.1:11434/v1",
+        model: "test-model",
+        apiKey: "",
+      }),
+      CONFIG_SYNC_KEY,
+    );
+    mockHost.http.fetch = vi.fn(
+      () =>
+        new Promise<Response>((resolve) => {
+          resolveFetch = resolve;
+        }),
+    );
+    const mockInvoke = vi.fn(async () => ({ ok: true, stdout: "ok" }));
+
+    const handle = mountRity(container, {
+      host: mockHost,
+      mcpInvoke: mockInvoke,
+      theme: "dark",
+    });
+    await flushMicrotasks();
+
+    ui.composerDraft = "Say hi";
+    const sendBtn = container.querySelector<HTMLButtonElement>("#send");
+    expect(sendBtn).not.toBeNull();
+    sendBtn?.click();
+    await flushMicrotasks();
+
+    expect(ui.isProcessing).toBe(true);
+    expect(mockHost.http.fetch).toHaveBeenCalled();
+
+    handle.unmount();
+    expect(getActiveHost()).toBe(mockHost);
+    expect(getMcpInvoke()).toBe(mockInvoke);
+
+    resolveFetch(
+      new Response(
+        JSON.stringify({
+          choices: [
+            {
+              message: { role: "assistant", content: "Hello!" },
+              finish_reason: "stop",
+            },
+          ],
+          usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
+        }),
+        {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        },
+      ),
+    );
+    await flushMicrotasks();
+    await flushMicrotasks();
+
+    expect(ui.isProcessing).toBe(false);
+    expect(getActiveHost()).toBeNull();
+    expect(getMcpInvoke()).toBeNull();
     container.remove();
   });
 });

@@ -62,6 +62,8 @@ Super Productivity plugin (manifest v1) written in strict TypeScript 7 (`strict:
 │   ├── diagnostics.ts     # Privacy-safe diagnostic dump & redacted error ring buffer
 │   ├── host-adapter.ts    # Typed HostAdapter wrapper over PluginAPI (incl. http.fetch)
 │   ├── host.ts            # Host-side background runner & MCP manager (bundled to plugin.js)
+│   ├── embed.ts           # @rity/embed public mountRity() library entry (zero import side effects)
+│   ├── main.ts            # Plugin iframe auto-bootstrap entry (calls startBootstrap() on #app)
 │   ├── markdown.ts        # GFM Markdown renderer (marked + DOMPurify), MD exporter (with optional traces) & JSON trace exporter
 │   ├── mcp.ts             # HTTP/SSE Model Context Protocol (MCP) client
 │   ├── models.ts          # Live provider model catalog & dynamic reasoning metadata
@@ -88,6 +90,8 @@ Super Productivity plugin (manifest v1) written in strict TypeScript 7 (`strict:
 │   ├── audit-hardening.test.ts
 │   ├── audit-regressions.test.ts
 │   ├── date.test.ts
+│   ├── embed.test.ts
+│   ├── eval-stats.test.ts
 │   ├── host-bridge.test.ts
 │   ├── markdown.test.ts
 │   ├── models.test.ts
@@ -100,6 +104,7 @@ Super Productivity plugin (manifest v1) written in strict TypeScript 7 (`strict:
 │   └── ui-dom.test.ts
 ├── vite.config.ts         # Unified Vite+ 1.0 config (HMR dev, singlefile index.html, Vitest 5, Oxlint, Oxfmt)
 ├── vite.host.config.ts    # Vite+ build config for src/host.ts -> plugin.js (IIFE)
+├── vite.embed.config.ts   # Vite+ ESM library build for src/embed.ts -> dist-embed/rity-embed.{js,css}
 ├── svelte.config.js       # Svelte 5 vitePreprocess config
 ├── tsconfig.json          # Strict TS 7 config referencing @super-productivity/plugin-api/global & unplugin-icons
 ├── tsconfig.svelte.json   # TS 7 + @sveltejs/ts-content-mapper config for `svelte-check --tsgo`
@@ -145,6 +150,10 @@ Super Productivity plugin (manifest v1) written in strict TypeScript 7 (`strict:
 8. **TypeScript & Validation Rules (Enforced by `vp check`, `svelte-check --tsgo`, Knip, and `lefthook.yml`):**
    - `tsconfig.json` enforces `strict`, `noUncheckedIndexedAccess`, `exactOptionalPropertyTypes`, `noImplicitReturns`, `noFallthroughCasesInSwitch`, `noImplicitOverride`, `erasableSyntaxOnly`, and `verbatimModuleSyntax`.
    - Never use `any`, `as any`, non-null assertions (`!`), TypeScript suppression comments (`@ts-ignore`, `@ts-nocheck`, `@ts-expect-error`), `oxlint-disable` or `@public` in `src/`, or `.only()` / `.skip()` in `test/`.
+9. **`@rity/embed` Library Contracts (DO NOT BREAK):**
+   - Keep `src/main.ts` as the only `#app` auto-bootstrap entry — `src/app.ts` and `src/embed.ts` must have zero import-time DOM side effects.
+   - Never mutate `document.documentElement.dataset.theme` in embed mode (`mountEmbeddedApp()` scopes `data-theme` strictly to the target container).
+   - Preserve active LLM turns (`activeAbortController`, `ui.isProcessing`, `ui.streamingRun`, `activeHost`, `mcpInvoke`) across `unmount()`, and release refs via `clearEmbeddedRefsIfIdle()` once idle.
    - Always `await`, `.catch()`, or explicitly `void` floating Promises (`typescript/no-floating-promises: "error"`).
    - For runtime boundary validation, use **Zod v4 Mini** (`import * as z from "zod/mini"`, not the full `zod` barrel, to keep `index.html` lean), and keep internal helpers unexported so `pnpm run deadcode` (`knip`) stays clean.
    - Run `just check` (or `pnpm run check`) before considering any task done — never relax `tsconfig.json`, `vite.config.ts`, or `knip.json` to silence an error.
@@ -183,6 +192,7 @@ just
 # Individual read-only checks & dev
 just dev                   # Vite+ HMR dev server with mock PluginAPI (dark/light/empty/demo=plan)
 just check                 # vp check + svelte-check --tsgo + knip + vp test run + gitleaks + trivy
+just build-embed           # Build @rity/embed ESM + CSS into dist-embed/
 pnpm run check             # vp check + svelte-check --tsgo + knip + vp test run
 pnpm run typecheck:svelte  # svelte-check --tsgo --tsconfig ./tsconfig.svelte.json
 pnpm run deadcode          # knip (unused files, exports, dependencies)

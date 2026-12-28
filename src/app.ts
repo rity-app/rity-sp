@@ -87,6 +87,7 @@ let lastDraftBackupAt = 0;
 let pendingStreamRun: StreamingRunView | null = null;
 let streamRafId: number | null = null;
 let hasBootstrapped = false;
+let embeddedMounted = false;
 let handshakeResolve: ((data: HostStatePayload | null) => void) | null = null;
 
 function cancelPendingStreamRaf(): void {
@@ -125,6 +126,19 @@ function getAppHostAdapter(): HostAdapter {
     appHostAdapter = createSpHostAdapter(PluginAPI);
   }
   return appHostAdapter;
+}
+
+function clearEmbeddedRefsIfIdle(): void {
+  if (
+    !hasBootstrapped &&
+    !embeddedMounted &&
+    !activeAbortController &&
+    !ui.isProcessing
+  ) {
+    setMcpInvoke(null);
+    appHostAdapter = null;
+    setActiveHost(null);
+  }
 }
 
 function syncMessagesSignalFromActive(): void {
@@ -417,6 +431,7 @@ function handleAgentUiEvent(ev: ExtendedAgentEvent): void {
       ui.thinkingLabel = null;
       ui.isProcessing = false;
       activeAbortController = null;
+      clearEmbeddedRefsIfIdle();
       if (ev.skipped) {
         showSnack("Conversation is already compact.");
         break;
@@ -440,6 +455,7 @@ function handleAgentUiEvent(ev: ExtendedAgentEvent): void {
       ui.thinkingLabel = null;
       ui.isProcessing = false;
       activeAbortController = null;
+      clearEmbeddedRefsIfIdle();
       showSnack("Compaction stopped.");
       break;
 
@@ -451,6 +467,7 @@ function handleAgentUiEvent(ev: ExtendedAgentEvent): void {
       lastDraftBackupAt = 0;
       ui.isProcessing = false;
       activeAbortController = null;
+      clearEmbeddedRefsIfIdle();
       if (isActiveConv) {
         if (Array.isArray(ev.messages)) {
           const active = convs?.list.find((c) => c.id === ev.convId);
@@ -550,6 +567,7 @@ async function compactConversation(extraInstruction = ""): Promise<void> {
       });
       ui.isProcessing = false;
       activeAbortController = null;
+      clearEmbeddedRefsIfIdle();
     }
   }
 }
@@ -1470,6 +1488,7 @@ export function mountEmbeddedApp(
   options: MountEmbeddedOptions,
 ): MountedRityHandle {
   let disposed = false;
+  embeddedMounted = true;
   setActiveHost(options.host);
   appHostAdapter = options.host;
   setMcpInvoke(options.mcpInvoke ?? null);
@@ -1492,6 +1511,7 @@ export function mountEmbeddedApp(
   return {
     unmount() {
       disposed = true;
+      embeddedMounted = false;
       cancelPendingStreamRaf();
       if (dataChangedTimer) {
         clearTimeout(dataChangedTimer);
@@ -1500,11 +1520,7 @@ export function mountEmbeddedApp(
       void unmount(instance);
       // Preserve active host, mcpInvoke, and abort controller while an LLM
       // turn is in flight so route switches never cancel active responses.
-      if (!activeAbortController && !ui.isProcessing) {
-        setMcpInvoke(null);
-        appHostAdapter = null;
-        setActiveHost(null);
-      }
+      clearEmbeddedRefsIfIdle();
     },
     setTheme(t: "dark" | "light") {
       applyTheme(t);

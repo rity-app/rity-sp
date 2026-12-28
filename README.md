@@ -11,6 +11,16 @@ It works with OpenRouter, Google AI Studio (native Gemini REST API), or any Open
 3. Select `rity-sp.zip` and enable **Rity**.
 4. Open Rity from the sidebar or shortcut and add your provider API key (or local custom endpoint) in **Settings**.
 
+## How Rity compares in Super Productivity
+
+| Feature                                              | Rity (`rity-sp`)                              | SP built-in AI Command | SP built-in MCP server         |
+| ---------------------------------------------------- | --------------------------------------------- | ---------------------- | ------------------------------ |
+| Platforms                                            | Desktop, Web, Android, iOS                    | Built-in               | Desktop only (external client) |
+| Providers                                            | OpenRouter, Google AI Studio, Custom / Ollama | Anthropic (BYOK)       | External client                |
+| Supervised Plan-Diff + `±15m` tweaks + Undo Turn     | Yes (`ASK` / `AUTO`)                          | Preview & apply        | Depends on client              |
+| PDFs, images, text attachments, MCP & Working Memory | Yes                                           | No                     | No                             |
+| Slash skills & live cost/token Inspector             | Yes                                           | No                     | No                             |
+
 ## What it does
 
 ### ASK (Supervised) and AUTO (Direct) permissions
