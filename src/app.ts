@@ -32,7 +32,7 @@ import {
   type HostAdapter,
   setActiveHost,
 } from "./host-adapter.ts";
-import { syncMcpServers } from "./mcp.ts";
+import { type McpInvokeFn, setMcpInvoke, syncMcpServers } from "./mcp.ts";
 import { type MergeResult, mergeImportedConversations } from "./sessions.ts";
 import { resolveSlashCommand } from "./skills.ts";
 import {
@@ -1383,7 +1383,7 @@ function tryBootstrap(): void {
   void init();
 }
 
-function startBootstrap(): void {
+export function startBootstrap(): void {
   tryBootstrap();
   if (!hasBootstrapped) {
     window.addEventListener("pluginApiReady", tryBootstrap, { once: true });
@@ -1399,7 +1399,7 @@ function startBootstrap(): void {
 export interface MountEmbeddedOptions {
   host: HostAdapter;
   theme?: "dark" | "light";
-  mcpInvoke?: (req: unknown) => Promise<unknown>;
+  mcpInvoke?: McpInvokeFn;
 }
 
 export interface MountedRityHandle {
@@ -1428,23 +1428,41 @@ async function hydrateHostState(
 
   const rawConversations = await loadConversations(host);
   if (isDisposed()) return;
-  const convs: ConversationsStore = rawConversations || {
-    activeId: null,
-    list: [],
-  };
-  let activeConv = convs.list.find((c) => c.id === convs.activeId);
-  if (!activeConv) {
-    activeConv = createConversation("New Chat");
-    convs.list.push(activeConv);
-    convs.activeId = activeConv.id;
-    convs.metaUpdatedAt = Date.now();
+  if (!activeAbortController && !ui.isProcessing) {
+    const convs: ConversationsStore = rawConversations || {
+      activeId: null,
+      list: [],
+    };
+    let activeConv = convs.list.find((c) => c.id === convs.activeId);
+    if (!activeConv) {
+      activeConv = createConversation("New Chat");
+      convs.list.push(activeConv);
+      convs.activeId = activeConv.id;
+      convs.metaUpdatedAt = Date.now();
+    }
+    ui.conversations = convs;
+    ui.messages = (activeConv.messages || []).slice();
+    ui.tokenStats = restoreStats(activeConv.tokenStats);
+    ui.turnActions = (activeConv.modifiedTurnItems || []).slice();
   }
-  ui.conversations = convs;
-  ui.messages = (activeConv.messages || []).slice();
-  ui.tokenStats = restoreStats(activeConv.tokenStats);
-  ui.turnActions = (activeConv.modifiedTurnItems || []).slice();
+  if (isDisposed()) return;
+  await refreshDayFromHost();
+  if (isDisposed()) return;
+  await syncMcpServers(ui.config, { fetchImpl: host.http.fetch });
   if (isDisposed()) return;
   await buildContext();
+  if (isDisposed()) return;
+  const readyCheck = checkConfigReady(ui.config);
+  if (!readyCheck.ok) {
+    if (ui.messages.length === 0) {
+      ui.configWarning = true;
+    } else {
+      showSnack(
+        "Configure your provider and API key in Settings to continue chatting.",
+        "ERROR",
+      );
+    }
+  }
 }
 
 export function mountEmbeddedApp(
@@ -1454,11 +1472,9 @@ export function mountEmbeddedApp(
   let disposed = false;
   setActiveHost(options.host);
   appHostAdapter = options.host;
+  setMcpInvoke(options.mcpInvoke ?? null);
   const applyTheme = (t: "dark" | "light") => {
     target.dataset.theme = t;
-    if (typeof document !== "undefined") {
-      document.documentElement.dataset.theme = t;
-    }
   };
   if (options.theme) {
     applyTheme(options.theme);
@@ -1467,7 +1483,11 @@ export function mountEmbeddedApp(
     target,
     props: { actions: buildActions() },
   });
-  void hydrateHostState(options.host, () => disposed);
+  void hydrateHostState(options.host, () => disposed).catch((err) => {
+    if (!disposed) {
+      recordDiagnosticError("embed-hydrate", err);
+    }
+  });
 
   return {
     unmount() {
@@ -1477,24 +1497,17 @@ export function mountEmbeddedApp(
         clearTimeout(dataChangedTimer);
         dataChangedTimer = null;
       }
-      if (activeAbortController) {
-        activeAbortController.abort();
-        activeAbortController = null;
-      }
       void unmount(instance);
-      appHostAdapter = null;
-      setActiveHost(null);
+      // Preserve active host, mcpInvoke, and abort controller while an LLM
+      // turn is in flight so route switches never cancel active responses.
+      if (!activeAbortController && !ui.isProcessing) {
+        setMcpInvoke(null);
+        appHostAdapter = null;
+        setActiveHost(null);
+      }
     },
     setTheme(t: "dark" | "light") {
       applyTheme(t);
     },
   };
-}
-
-if (typeof document !== "undefined" && document.getElementById("app")) {
-  if (document.readyState === "loading") {
-    document.addEventListener("DOMContentLoaded", startBootstrap);
-  } else {
-    startBootstrap();
-  }
 }

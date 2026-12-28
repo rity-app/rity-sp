@@ -52,6 +52,46 @@ function isAllowedMcpUrl(raw: string): boolean {
   }
 }
 
+export interface McpStdioInvokeRequest {
+  command: string;
+  args?: string[];
+  payload: string;
+  timeoutMs?: number;
+}
+
+export interface McpStdioInvokeResult {
+  ok: boolean;
+  stdout?: string;
+  stderr?: string;
+  error?: string;
+}
+
+export type McpInvokeFn = (
+  req: McpStdioInvokeRequest,
+) => Promise<McpStdioInvokeResult>;
+
+let activeMcpInvoke: McpInvokeFn | null = null;
+
+export function setMcpInvoke(fn: McpInvokeFn | null): void {
+  activeMcpInvoke = fn;
+}
+
+export function getMcpInvoke(): McpInvokeFn | null {
+  return activeMcpInvoke;
+}
+
+export async function invokeMcpStdio(
+  req: McpStdioInvokeRequest,
+): Promise<McpStdioInvokeResult> {
+  if (!activeMcpInvoke) {
+    return {
+      ok: false,
+      error: "MCP stdio invoke bridge is not configured in this host.",
+    };
+  }
+  return await activeMcpInvoke(req);
+}
+
 export function getMcpServersConfig(
   config: PluginConfig | null | undefined,
 ): string[] {

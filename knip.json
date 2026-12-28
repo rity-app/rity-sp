@@ -1,7 +1,7 @@
 {
   "$schema": "https://unpkg.com/knip@6/schema.json",
   "entry": [
-    "src/app.ts!",
+    "src/main.ts!",
     "src/host.ts!",
     "src/embed.ts!",
     "vite.host.config.ts",
