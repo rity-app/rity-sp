@@ -15,7 +15,7 @@ It works with OpenRouter, Google AI Studio (native Gemini REST API), or any Open
 
 | Feature                                              | Rity (`rity-sp`)                              | SP built-in AI Command | SP built-in MCP server         |
 | ---------------------------------------------------- | --------------------------------------------- | ---------------------- | ------------------------------ |
-| Platforms                                            | Desktop, Web, Android, iOS                    | Built-in               | Desktop only (external client) |
+| Platforms                                            | Desktop, Web (mobile best-effort)             | Built-in               | Desktop only (external client) |
 | Providers                                            | OpenRouter, Google AI Studio, Custom / Ollama | Anthropic (BYOK)       | External client                |
 | Supervised Plan-Diff + `±15m` tweaks + Undo Turn     | Yes (`ASK` / `AUTO`)                          | Preview & apply        | Depends on client              |
 | PDFs, images, text attachments, MCP & Working Memory | Yes                                           | No                     | No                             |

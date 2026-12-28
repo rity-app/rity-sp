@@ -17,7 +17,7 @@ import {
   setMcpStdioSession,
   syncMcpServers,
 } from "../src/mcp.ts";
-import { saveConfig } from "../src/storage.ts";
+import { loadConfig, saveConfig } from "../src/storage.ts";
 import {
   DEFAULT_SKILLS,
   getAllSkills,
@@ -347,4 +347,72 @@ test("saveConfig excludes machine-local mcpStdioServers from synced storage", as
   >;
   assert.strictEqual(saved.model, "test-model");
   assert.strictEqual("mcpStdioServers" in saved, false);
+});
+
+test("saveConfig and loadConfig round-trip mcpStdioServers strictly via localStorage", async () => {
+  const prevStorage = globalThis.localStorage;
+  const localMap = new Map<string, string>();
+  Object.defineProperty(globalThis, "localStorage", {
+    configurable: true,
+    value: {
+      getItem: (k: string) => localMap.get(k) ?? null,
+      setItem: (k: string, v: string) => {
+        localMap.set(k, v);
+      },
+      removeItem: (k: string) => {
+        localMap.delete(k);
+      },
+    },
+  });
+
+  const stored = new Map<string, string>();
+  const mockApi = {
+    loadSyncedData: async (key?: string) =>
+      stored.get(key ?? "__default__") ?? null,
+    persistDataSynced: async (val: string, key?: string) => {
+      stored.set(key ?? "__default__", val);
+    },
+    listSyncedDataKeys: async () => [...stored.keys()],
+    getSecret: async () => null,
+    setSecret: async () => {},
+    deleteSecret: async () => {},
+  };
+
+  try {
+    await saveConfig(mockApi, {
+      provider: "openrouter",
+      model: "test-model",
+      mcpStdioServers: [
+        {
+          id: "graphify",
+          command: "graphify-mcp",
+          args: ["--stdio"],
+          protocolVersion: "2025-11-25",
+          enabled: true,
+        },
+      ],
+    });
+
+    const synced = JSON.parse(stored.get(CONFIG_SYNC_KEY) ?? "{}") as Record<
+      string,
+      unknown
+    >;
+    assert.strictEqual("mcpStdioServers" in synced, false);
+
+    const loaded = await loadConfig(mockApi);
+    assert.deepStrictEqual(loaded?.mcpStdioServers, [
+      {
+        id: "graphify",
+        command: "graphify-mcp",
+        args: ["--stdio"],
+        protocolVersion: "2025-11-25",
+        enabled: true,
+      },
+    ]);
+  } finally {
+    Object.defineProperty(globalThis, "localStorage", {
+      configurable: true,
+      value: prevStorage,
+    });
+  }
 });

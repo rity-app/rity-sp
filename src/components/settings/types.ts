@@ -1,5 +1,5 @@
 import type { EditableSkill } from "../../skills.ts";
-import type { ProviderId } from "../../types.ts";
+import type { McpStdioServerConfig, ProviderId } from "../../types.ts";
 
 export interface SettingsDraft {
   provider: ProviderId;
@@ -36,6 +36,7 @@ export interface SettingsDraft {
   mcpEndpoints: string;
   mcpTokens: string;
   mcpTokensMasked: boolean;
+  mcpStdioServers: McpStdioServerConfig[];
   basePrompt: string;
   skillsDraft: EditableSkill[];
   editingSkillIdx: number | null;

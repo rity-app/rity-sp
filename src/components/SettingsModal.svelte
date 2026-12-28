@@ -91,6 +91,7 @@
     mcpEndpoints: "",
     mcpTokens: "",
     mcpTokensMasked: true,
+    mcpStdioServers: [],
     basePrompt: DEFAULT_BASE_PROMPT,
     skillsDraft: [],
     editingSkillIdx: null,
@@ -223,6 +224,10 @@
           .map(([u, tok]) => `${u} = ${tok}`)
           .join("\n"),
         mcpTokensMasked: true,
+        mcpStdioServers: (cfg?.mcpStdioServers || []).map((s) => ({
+          ...s,
+          ...(s.args ? { args: s.args.slice() } : {}),
+        })),
         basePrompt: cfg?.basePrompt || DEFAULT_BASE_PROMPT,
         skillsDraft: getEditableSkills(cfg),
         editingSkillIdx: null,
@@ -424,6 +429,10 @@
       disabledDefaultSkills,
       mcpEndpoints: draft.mcpEndpoints.trim(),
       mcpAuthTokens,
+      mcpStdioServers: draft.mcpStdioServers.map((s) => ({
+        ...s,
+        ...(s.args ? { args: s.args.slice() } : {}),
+      })),
       ...(trimmedBasePrompt && trimmedBasePrompt !== DEFAULT_BASE_PROMPT
         ? { basePrompt: trimmedBasePrompt }
         : {}),

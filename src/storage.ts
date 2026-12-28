@@ -22,7 +22,7 @@ import {
   toStorageApi,
   withStorageLock,
 } from "./storage/shared.ts";
-import type { PluginConfig } from "./types.ts";
+import type { McpStdioServerConfig, PluginConfig } from "./types.ts";
 
 export {
   createConversation,
@@ -49,6 +49,60 @@ export interface PendingActionPayload {
   timestamp?: number;
   cleared?: boolean;
   [key: string]: unknown;
+}
+
+const MCP_STDIO_SERVERS_KEY = "ai-assistant-mcp-stdio-servers";
+
+const McpStdioServerSchema = z.object({
+  id: z.string(),
+  command: z.string(),
+  args: z.optional(z.array(z.string())),
+  protocolVersion: z.optional(z.enum(["2025-11-25", "2026-07-28"])),
+  enabled: z.optional(z.boolean()),
+});
+
+const McpStdioServersArraySchema = z.array(McpStdioServerSchema);
+
+function loadLocalMcpStdioServers(): McpStdioServerConfig[] {
+  if (typeof localStorage === "undefined") return [];
+  try {
+    const raw = localStorage.getItem(MCP_STDIO_SERVERS_KEY);
+    if (!raw) return [];
+    const parsed: unknown = JSON.parse(raw);
+    const res = McpStdioServersArraySchema.safeParse(parsed);
+    if (!res.success) {
+      recordDiagnosticError(
+        "storage:loadLocalMcpStdioServers",
+        "Invalid stored mcpStdioServers shape",
+      );
+      return [];
+    }
+    return res.data.map((s) => ({
+      id: s.id,
+      command: s.command,
+      ...(s.args !== undefined ? { args: s.args } : {}),
+      ...(s.protocolVersion !== undefined
+        ? { protocolVersion: s.protocolVersion }
+        : {}),
+      ...(s.enabled !== undefined ? { enabled: s.enabled } : {}),
+    }));
+  } catch (e) {
+    recordDiagnosticError("storage:loadLocalMcpStdioServers", e);
+    return [];
+  }
+}
+
+function saveLocalMcpStdioServers(servers: McpStdioServerConfig[]): void {
+  if (typeof localStorage === "undefined") return;
+  try {
+    if (servers.length === 0) {
+      localStorage.removeItem(MCP_STDIO_SERVERS_KEY);
+    } else {
+      localStorage.setItem(MCP_STDIO_SERVERS_KEY, JSON.stringify(servers));
+    }
+  } catch (e) {
+    recordDiagnosticError("storage:saveLocalMcpStdioServers", e);
+  }
 }
 
 const StoredConfigSchema = z.looseObject({
@@ -154,14 +208,16 @@ export async function loadConfig(
     }
 
     const mcpAuthTokens = await loadMcpAuthTokens(pluginAPI);
+    const mcpStdioServers = loadLocalMcpStdioServers();
 
     applyConversationSyncSetting(cfg);
-    if (cfg || apiKey) {
+    if (cfg || apiKey || mcpStdioServers.length > 0) {
       return {
         ...cfg,
         provider,
         apiKey: apiKey || "",
         ...(Object.keys(mcpAuthTokens).length > 0 ? { mcpAuthTokens } : {}),
+        ...(mcpStdioServers.length > 0 ? { mcpStdioServers } : {}),
       };
     }
   } catch (e) {
@@ -184,6 +240,9 @@ export async function saveConfig(
       await saveProviderApiKey(pluginAPI, provider, apiKey);
       if (cfg.mcpAuthTokens !== undefined) {
         await saveMcpAuthTokens(pluginAPI, cfg.mcpAuthTokens);
+      }
+      if (cfg.mcpStdioServers !== undefined) {
+        saveLocalMcpStdioServers(cfg.mcpStdioServers);
       }
 
       const syncedCfg: PluginConfig = { ...cfg, provider };
