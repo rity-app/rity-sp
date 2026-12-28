@@ -2,13 +2,11 @@
 
 Guidance for all AI coding agents (Antigravity, Claude Code, OpenCode, Codex, Cursor, etc.) when working on this repository.
 
-## graphify
+## graphify (optional)
 
-This project has a knowledge graph at `graphify-out/` with god nodes, community structure, and cross-file relationships.
+`graphify` is an **optional** maintainer/agent tool — external contributors do not need it installed.
 
-When the user types `/graphify`, use the installed graphify skill or instructions before doing anything else.
-
-Rules:
+When both the `graphify` CLI and `graphify-out/graph.json` are present:
 
 - When `graphify-out/graph.json` exists, run `graphify query "<question>"` before your first grep, search or source-file read for a codebase question, and put this rule in every subagent prompt that explores code. Read raw files only for lines the graph or an earlier read already located. Use `graphify path "<A>" "<B>"` for relationships and `graphify explain "<concept>"` for focused concepts. These return a scoped subgraph, usually much smaller than `GRAPH_REPORT.md` or raw grep output.
 - Dirty `graphify-out/` files are expected after hooks or incremental updates; dirty graph files are not a reason to skip graphify. Only skip graphify if the task is about stale or incorrect graph output, or the user explicitly says not to use it.
@@ -179,6 +177,13 @@ Super Productivity plugin (manifest v1) written in strict TypeScript 7 (`strict:
 14. Types other than `feat` and `fix` MAY be used in your commit messages, e.g., `docs: update ref docs`.
 15. The units of information that make up Conventional Commits MUST NOT be treated as case-sensitive by implementors, with the exception of `BREAKING CHANGE` which MUST be uppercase.
 16. `BREAKING-CHANGE` MUST be synonymous with `BREAKING CHANGE`, when used as a token in a footer.
+
+### Optional `jj` (Jujutsu) Rules for Maintainers
+
+- External contributors use plain Git; `jj` is never required.
+- **`jj` does NOT run Git hooks (`lefthook`).** Always run `just check` (or `pnpm run check`) manually before `jj git push`.
+- In colocated mode, avoid mutating Git commands while a commit has conflicts; prefix local-only experiments with `wip:` or `private:` so `revsets.private-commits` blocks accidental pushes.
+- Keep Conventional Commits 1.0.0 with `jj describe -m` / `jj commit -m`.
 
 ## Development Commands
 

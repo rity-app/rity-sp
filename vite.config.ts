@@ -66,6 +66,11 @@ export default defineConfig({
   define: {
     __PLUGIN_VERSION__: JSON.stringify(pkg.version),
   },
+  server: {
+    watch: {
+      ignored: ["**/.jj/**"],
+    },
+  },
   plugins: [
     svelte(),
     svelteTesting(),
@@ -105,6 +110,7 @@ export default defineConfig({
       ".vitest/**",
       ".cache/**",
       ".opencode/**",
+      ".jj/**",
       "graphify-out/**",
       "evals/results/**",
       "evals/local/**",
@@ -134,6 +140,7 @@ export default defineConfig({
       ".vitest/**",
       ".cache/**",
       ".opencode/**",
+      ".jj/**",
       "graphify-out/**",
       "evals/results/**",
       "evals/local/**",
