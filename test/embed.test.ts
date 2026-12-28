@@ -322,4 +322,49 @@ describe("@rity/embed mountRity", () => {
     expect(getMcpStdioSession()).toBeNull();
     container.remove();
   });
+
+  it("subscribes to host.events and unsubscribes cleanly on unmount", async () => {
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const listeners: Array<
+      (ev: {
+        type:
+          | "data-changed"
+          | "day-change"
+          | "work-context-change"
+          | "current-task-change";
+        taskId?: string | null;
+      }) => void
+    > = [];
+    const unsubscribe = vi.fn();
+    const mockHost = createMockHost();
+    mockHost.events = {
+      subscribe: vi.fn((cb) => {
+        listeners.push(cb);
+        return unsubscribe;
+      }),
+    };
+
+    const handle = mountRity(container, { host: mockHost });
+    await flushMicrotasks();
+    expect(mockHost.events.subscribe).toHaveBeenCalledTimes(1);
+    expect(listeners).toHaveLength(1);
+
+    const dayCallsBefore = vi.mocked(mockHost.workspace.getDayContext).mock
+      .calls.length;
+    listeners[0]?.({ type: "current-task-change", taskId: "task-42" });
+    await flushMicrotasks();
+    expect(ui.currentTaskId).toBe("task-42");
+
+    listeners[0]?.({ type: "day-change" });
+    await flushMicrotasks();
+    expect(
+      vi.mocked(mockHost.workspace.getDayContext).mock.calls.length,
+    ).toBeGreaterThan(dayCallsBefore);
+
+    handle.unmount();
+    expect(unsubscribe).toHaveBeenCalledTimes(1);
+    ui.currentTaskId = null;
+    container.remove();
+  });
 });

@@ -1511,6 +1511,25 @@ export function mountEmbeddedApp(
     target,
     props: { actions: buildActions() },
   });
+  const unsubscribeEvents = options.host.events?.subscribe((ev) => {
+    if (disposed) return;
+    switch (ev.type) {
+      case "data-changed":
+        scheduleDataChangedRefresh();
+        break;
+      case "day-change":
+        void refreshDayFromHost().then(() => buildContext());
+        break;
+      case "work-context-change":
+        void buildContext();
+        break;
+      case "current-task-change":
+        ui.currentTaskId = ev.taskId ?? null;
+        setActiveTaskId(ui.currentTaskId);
+        void buildContext();
+        break;
+    }
+  });
   void hydrateHostState(options.host, () => disposed).catch((err) => {
     if (!disposed) {
       recordDiagnosticError("embed-hydrate", err);
@@ -1521,6 +1540,7 @@ export function mountEmbeddedApp(
     unmount() {
       disposed = true;
       embeddedMounted = false;
+      unsubscribeEvents?.();
       cancelPendingStreamRaf();
       if (dataChangedTimer) {
         clearTimeout(dataChangedTimer);

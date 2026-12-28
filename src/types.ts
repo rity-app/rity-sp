@@ -75,7 +75,17 @@ export interface PluginConfig {
   disabledDefaultSkills?: string[];
   mcpEndpoints?: string;
   mcpAuthTokens?: Record<string, string>;
+  /** Machine-local stdio MCP servers (embedded desktop only; never synced). */
+  mcpStdioServers?: McpStdioServerConfig[];
   basePrompt?: string;
+}
+
+export interface McpStdioServerConfig {
+  id: string;
+  command: string;
+  args?: string[];
+  protocolVersion?: "2025-11-25" | "2026-07-28";
+  enabled?: boolean;
 }
 
 export interface SkillDefinition {

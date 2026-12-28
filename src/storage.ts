@@ -189,6 +189,7 @@ export async function saveConfig(
       const syncedCfg: PluginConfig = { ...cfg, provider };
       delete syncedCfg.apiKey;
       delete syncedCfg.mcpAuthTokens;
+      delete syncedCfg.mcpStdioServers;
 
       await pluginAPI.persistDataSynced(
         JSON.stringify(syncedCfg),

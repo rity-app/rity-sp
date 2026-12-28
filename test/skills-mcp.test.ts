@@ -1,13 +1,23 @@
 import assert from "node:assert";
 import { test } from "vite-plus/test";
-import { calculateCost, estimateTokenCount } from "../src/config.ts";
+import {
+  CONFIG_SYNC_KEY,
+  calculateCost,
+  estimateTokenCount,
+} from "../src/config.ts";
 import {
   disconnectAllMcpServers,
   executeMcpTool,
+  getMcpOpenAITools,
   getMcpServersConfig,
+  getMcpStatusSummary,
   isMcpTool,
+  isReadOnlyMcpTool,
+  type McpStdioSessionBridge,
+  setMcpStdioSession,
   syncMcpServers,
 } from "../src/mcp.ts";
+import { saveConfig } from "../src/storage.ts";
 import {
   DEFAULT_SKILLS,
   getAllSkills,
@@ -172,4 +182,169 @@ test("MCP 2026-07-28 stateless fallback attaches protocolVersion, clientCapabili
   } finally {
     disconnectAllMcpServers();
   }
+});
+
+test("stdio MCP session pass-through discovers, disambiguates, filters read-only, executes, and cleans up", async () => {
+  const requests: Array<{
+    command: string;
+    method: string;
+    params?: Record<string, unknown>;
+  }> = [];
+  const closed: Array<{ command?: string }> = [];
+
+  const mockBridge: McpStdioSessionBridge = {
+    request: async (req) => {
+      requests.push({
+        command: req.command,
+        method: req.method,
+        ...(req.params ? { params: req.params } : {}),
+      });
+      if (req.method === "tools/list") {
+        return {
+          ok: true,
+          result: {
+            tools: [
+              {
+                name: "query_graph",
+                description: "Query graph",
+                annotations: { readOnlyHint: true },
+              },
+              {
+                name: "write_note",
+                description: "Write a note",
+              },
+            ],
+          },
+        };
+      }
+      if (req.method === "tools/call") {
+        return {
+          ok: true,
+          result: { ok: true, called: req.params },
+        };
+      }
+      return { ok: false, error: `unexpected method: ${req.method}` };
+    },
+    close: async (req) => {
+      closed.push(req.command ? { command: req.command } : {});
+      return { ok: true, closed: true };
+    },
+    list: async () => [],
+  };
+
+  setMcpStdioSession(mockBridge);
+  try {
+    const statuses = await syncMcpServers(
+      {
+        mcpEndpoints: "https://http-mcp.example.test/rpc",
+        mcpStdioServers: [
+          {
+            id: "graphify",
+            command: "graphify-mcp",
+            args: ["--stdio"],
+            protocolVersion: "2025-11-25",
+            enabled: true,
+          },
+          {
+            id: "disabled-srv",
+            command: "nope",
+            enabled: false,
+          },
+        ],
+      },
+      {
+        force: true,
+        fetchImpl: async (_url, init) => {
+          const body = JSON.parse(
+            typeof init?.body === "string" ? init.body : "{}",
+          ) as { id?: number; method: string };
+          if (body.method === "initialize") {
+            return new Response(
+              JSON.stringify({ jsonrpc: "2.0", id: body.id, result: {} }),
+              { status: 200, headers: { "content-type": "application/json" } },
+            );
+          }
+          if (body.method === "tools/list") {
+            return new Response(
+              JSON.stringify({
+                jsonrpc: "2.0",
+                id: body.id,
+                result: {
+                  tools: [{ name: "query_graph", description: "HTTP graph" }],
+                },
+              }),
+              { status: 200, headers: { "content-type": "application/json" } },
+            );
+          }
+          return new Response("", { status: 200 });
+        },
+      },
+    );
+
+    assert.strictEqual(statuses.length, 2);
+    const stdioStatus = getMcpStatusSummary().find(
+      (s) => s.url === "stdio://graphify",
+    );
+    assert.strictEqual(stdioStatus?.status, "connected");
+    assert.strictEqual(stdioStatus?.toolCount, 2);
+
+    // Collision between HTTP and stdio query_graph should be disambiguated.
+    const allTools = getMcpOpenAITools(false).map((t) => t.function.name);
+    assert.ok(allTools.includes("mcp__graphify__query_graph"));
+    assert.ok(allTools.includes("mcp__http_mcp_example_tes__query_graph"));
+    assert.ok(allTools.includes("mcp__write_note"));
+
+    // ASK mode read-only filtering keeps readOnlyHint tools and drops write_note.
+    const readOnlyTools = getMcpOpenAITools(true).map((t) => t.function.name);
+    assert.ok(readOnlyTools.includes("mcp__graphify__query_graph"));
+    assert.ok(!readOnlyTools.includes("mcp__write_note"));
+    assert.strictEqual(isReadOnlyMcpTool("mcp__graphify__query_graph"), true);
+    assert.strictEqual(isReadOnlyMcpTool("mcp__write_note"), false);
+
+    // Execute stdio tool via session bridge.
+    const res = await executeMcpTool("mcp__graphify__query_graph", {
+      q: "architecture",
+    });
+    assert.deepStrictEqual(res, {
+      ok: true,
+      called: { name: "query_graph", arguments: { q: "architecture" } },
+    });
+
+    disconnectAllMcpServers();
+    assert.strictEqual(closed.length, 1);
+    assert.strictEqual(closed[0]?.command, "graphify-mcp");
+  } finally {
+    disconnectAllMcpServers();
+    setMcpStdioSession(null);
+  }
+});
+
+test("saveConfig excludes machine-local mcpStdioServers from synced storage", async () => {
+  const stored = new Map<string, string>();
+  const mockApi = {
+    loadSyncedData: async (key?: string) =>
+      stored.get(key ?? "__default__") ?? null,
+    persistDataSynced: async (val: string, key?: string) => {
+      stored.set(key ?? "__default__", val);
+    },
+    listSyncedDataKeys: async () => [...stored.keys()],
+    getSecret: async () => null,
+    setSecret: async () => {},
+    deleteSecret: async () => {},
+  };
+
+  await saveConfig(mockApi, {
+    provider: "openrouter",
+    model: "test-model",
+    mcpStdioServers: [
+      { id: "local", command: "/usr/local/bin/graphify-mcp", enabled: true },
+    ],
+  });
+
+  const saved = JSON.parse(stored.get(CONFIG_SYNC_KEY) ?? "{}") as Record<
+    string,
+    unknown
+  >;
+  assert.strictEqual(saved.model, "test-model");
+  assert.strictEqual("mcpStdioServers" in saved, false);
 });

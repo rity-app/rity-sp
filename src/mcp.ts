@@ -2,6 +2,7 @@
 
 import type {
   McpServerStatus,
+  McpStdioServerConfig,
   OpenAiToolDefinition,
   PluginConfig,
 } from "./types.ts";
@@ -35,6 +36,7 @@ interface McpServerState {
   authToken: string | null;
   statelessMode: boolean;
   fetchImpl: typeof fetch;
+  stdio?: McpStdioServerConfig;
 }
 
 const MCP_REQUEST_TIMEOUT_MS = 10000;
@@ -201,6 +203,16 @@ export function parseSseJsonRpcResponse(
 
 function closeServerTransport(serverState: McpServerState | undefined): void {
   if (!serverState) return;
+  if (serverState.stdio && activeMcpStdioSession) {
+    const { command, args, protocolVersion } = serverState.stdio;
+    void activeMcpStdioSession
+      .close({
+        command,
+        ...(args ? { args } : {}),
+        ...(protocolVersion ? { protocolVersion } : {}),
+      })
+      .catch(() => {});
+  }
   if (serverState.eventSource) {
     try {
       serverState.eventSource.close();
@@ -217,6 +229,15 @@ function closeServerTransport(serverState: McpServerState | undefined): void {
 }
 
 function getServerSlug(url: string, fallbackIndex: number): string {
+  if (url.startsWith("stdio://")) {
+    return (
+      url
+        .slice(8)
+        .replace(/[^a-zA-Z0-9]+/g, "_")
+        .replace(/^_+|_+$/g, "")
+        .slice(0, 20) || `s${fallbackIndex}`
+    );
+  }
   try {
     const u = new URL(url);
     const hostPart = u.hostname.replace(/[^a-zA-Z0-9]+/g, "_");
@@ -447,6 +468,93 @@ async function sendNotification(
   }
 }
 
+function mapRawMcpTools(url: string, rawTools: RawMcpTool[]): McpToolRecord[] {
+  return rawTools.map((t) => {
+    const sanitizedName = String(t.name || "").replace(/[^a-zA-Z0-9_-]/g, "_");
+    const isReadOnly =
+      Boolean(t.annotations?.readOnlyHint) ||
+      /^(get|list|search|read|fetch)_/i.test(t.name);
+    return {
+      originalName: t.name,
+      sanitizedName,
+      namespacedName: `mcp__${sanitizedName}`,
+      description: `[MCP: ${url}] ${t.description || t.name}`,
+      parameters: t.inputSchema || { type: "object", properties: {} },
+      serverUrl: url,
+      readOnly: isReadOnly,
+    };
+  });
+}
+
+function getStdioServersConfig(
+  config: PluginConfig | null | undefined,
+): McpStdioServerConfig[] {
+  if (!activeMcpStdioSession || !Array.isArray(config?.mcpStdioServers)) {
+    return [];
+  }
+  return config.mcpStdioServers.filter(
+    (s) =>
+      s.enabled !== false &&
+      Boolean(s.id?.trim()) &&
+      Boolean(s.command?.trim()),
+  );
+}
+
+function makeStdioKey(cfg: McpStdioServerConfig): string {
+  return `stdio://${cfg.id.trim()}`;
+}
+
+async function connectStdioMcpServer(
+  cfg: McpStdioServerConfig,
+): Promise<McpServerState> {
+  const key = makeStdioKey(cfg);
+  const prev = mcpServers.get(key);
+  if (prev) closeServerTransport(prev);
+
+  const serverState: McpServerState = {
+    url: key,
+    postEndpoint: key,
+    status: "connecting",
+    tools: [],
+    error: null,
+    eventSource: null,
+    pendingRequests: new Map(),
+    sessionId: null,
+    authToken: null,
+    statelessMode: cfg.protocolVersion === "2026-07-28",
+    fetchImpl: fetch,
+    stdio: cfg,
+  };
+  mcpServers.set(key, serverState);
+
+  const session = activeMcpStdioSession;
+  if (!session) {
+    serverState.status = "error";
+    serverState.error = "MCP stdio session bridge is not configured.";
+    return serverState;
+  }
+
+  try {
+    const res = await session.request({
+      command: cfg.command,
+      ...(cfg.args ? { args: cfg.args } : {}),
+      ...(cfg.protocolVersion ? { protocolVersion: cfg.protocolVersion } : {}),
+      method: "tools/list",
+    });
+    if (!res.ok) {
+      throw new Error(res.error || "MCP stdio tools/list failed");
+    }
+    const listResult = res.result as { tools?: RawMcpTool[] } | null;
+    serverState.tools = mapRawMcpTools(key, listResult?.tools || []);
+    serverState.status = "connected";
+  } catch (e) {
+    closeServerTransport(serverState);
+    serverState.status = "error";
+    serverState.error = e instanceof Error ? e.message : String(e);
+  }
+  return serverState;
+}
+
 async function connectMcpServer(
   url: string,
   {
@@ -580,24 +688,7 @@ async function connectMcpServer(
       serverState,
     )) as { tools?: RawMcpTool[] } | null;
     const rawTools = listResult?.tools || [];
-    serverState.tools = rawTools.map((t) => {
-      const sanitizedName = String(t.name || "").replace(
-        /[^a-zA-Z0-9_-]/g,
-        "_",
-      );
-      const isReadOnly =
-        Boolean(t.annotations?.readOnlyHint) ||
-        /^(get|list|search|read|fetch)_/i.test(t.name);
-      return {
-        originalName: t.name,
-        sanitizedName,
-        namespacedName: `mcp__${sanitizedName}`,
-        description: `[MCP: ${url}] ${t.description || t.name}`,
-        parameters: t.inputSchema || { type: "object", properties: {} },
-        serverUrl: url,
-        readOnly: isReadOnly,
-      };
-    });
+    serverState.tools = mapRawMcpTools(url, rawTools);
     serverState.status = "connected";
   } catch (e) {
     closeServerTransport(serverState);
@@ -622,14 +713,17 @@ export async function syncMcpServers(
   }: { force?: boolean; fetchImpl?: typeof fetch } = {},
 ): Promise<McpServerStatus[]> {
   const urls = getMcpServersConfig(config);
+  const stdioConfigs = getStdioServersConfig(config);
+  const stdioKeys = stdioConfigs.map(makeStdioKey);
+  const activeKeys = new Set([...urls, ...stdioKeys]);
   const tokens = config?.mcpAuthTokens || {};
-  for (const existingUrl of Array.from(mcpServers.keys())) {
-    if (!urls.includes(existingUrl)) {
-      closeServerTransport(mcpServers.get(existingUrl));
-      mcpServers.delete(existingUrl);
+  for (const existingKey of Array.from(mcpServers.keys())) {
+    if (!activeKeys.has(existingKey)) {
+      closeServerTransport(mcpServers.get(existingKey));
+      mcpServers.delete(existingKey);
     }
   }
-  const toConnect = urls.filter((u) => {
+  const toConnectHttp = urls.filter((u) => {
     if (force) return true;
     const existing = mcpServers.get(u);
     const nextToken = tokens[u]?.trim() || null;
@@ -639,11 +733,26 @@ export async function syncMcpServers(
       (existing.status !== "connected" && existing.status !== "connecting")
     );
   });
-  await Promise.all(
-    toConnect.map((u) =>
+  const toConnectStdio = stdioConfigs.filter((cfg) => {
+    if (force) return true;
+    const existing = mcpServers.get(makeStdioKey(cfg));
+    const sigChanged =
+      existing?.stdio?.command !== cfg.command ||
+      JSON.stringify(existing?.stdio?.args || []) !==
+        JSON.stringify(cfg.args || []) ||
+      existing?.stdio?.protocolVersion !== cfg.protocolVersion;
+    if (existing && sigChanged) return true;
+    return (
+      !existing ||
+      (existing.status !== "connected" && existing.status !== "connecting")
+    );
+  });
+  await Promise.all([
+    ...toConnectHttp.map((u) =>
       connectMcpServer(u, { authToken: tokens[u] ?? null, fetchImpl }),
     ),
-  );
+    ...toConnectStdio.map((cfg) => connectStdioMcpServer(cfg)),
+  ]);
   disambiguateMcpToolNames();
   return getMcpStatusSummary();
 }
@@ -691,6 +800,27 @@ export async function executeMcpTool(
     if (srv.status !== "connected") continue;
     const found = srv.tools.find((t) => t.namespacedName === namespacedName);
     if (found) {
+      if (srv.stdio) {
+        if (!activeMcpStdioSession) {
+          return { error: "MCP stdio session bridge is not configured." };
+        }
+        const res = await activeMcpStdioSession.request({
+          command: srv.stdio.command,
+          ...(srv.stdio.args ? { args: srv.stdio.args } : {}),
+          ...(srv.stdio.protocolVersion
+            ? { protocolVersion: srv.stdio.protocolVersion }
+            : {}),
+          method: "tools/call",
+          params: {
+            name: found.originalName,
+            arguments: args || {},
+          },
+        });
+        if (!res.ok) {
+          return { error: res.error || "MCP stdio tool call failed" };
+        }
+        return res.result;
+      }
       return await sendJsonRpc(
         srv.postEndpoint,
         "tools/call",

@@ -40,8 +40,20 @@ export type SpExtendedPluginAPI = PluginAPI & {
   downloadFile?: (name: string, data: string) => Promise<void>;
 };
 
+type HostWorkspaceEvent = {
+  type:
+    | "data-changed"
+    | "day-change"
+    | "work-context-change"
+    | "current-task-change";
+  taskId?: string | null;
+};
+
 export interface HostAdapter {
   rawPluginApi?: PluginAPI;
+  events?: {
+    subscribe: (listener: (ev: HostWorkspaceEvent) => void) => () => void;
+  };
   storage: {
     get: (key?: string) => Promise<string | null>;
     set: (value: string, key?: string) => Promise<void>;
