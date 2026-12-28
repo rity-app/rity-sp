@@ -54,6 +54,10 @@ build:
     pnpm exec vp build
     pnpm exec vp build --config vite.host.config.ts
 
+# Build @rity/embed library bundle (ESM + CSS) into dist-embed/
+build-embed:
+    pnpm exec vp build --config vite.embed.config.ts
+
 # Check, build, and create rity-sp.zip
 zip: check build
     node scripts/package.js
@@ -72,4 +76,4 @@ bump version:
 
 # Remove generated build artifacts
 clean:
-    rm -f index.html plugin.js rity-sp.zip ai-assistant-plugin.zip
+    rm -rf index.html plugin.js rity-sp.zip dist-embed

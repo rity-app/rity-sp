@@ -1,5 +1,6 @@
 import { restoreStats } from "./agent.ts";
 import { BRIDGE_CHANNEL, type IframeToHostMsg } from "./bridge.ts";
+import { getActiveHost } from "./host-adapter.ts";
 import type { MergeResult } from "./sessions.ts";
 import type {
   ActionProposal,
@@ -140,15 +141,7 @@ export function showSnack(
   msg: string,
   type: "SUCCESS" | "ERROR" | "INFO" = "SUCCESS",
 ): void {
-  if (
-    typeof PluginAPI !== "undefined" &&
-    typeof PluginAPI?.showSnack === "function"
-  ) {
-    PluginAPI.showSnack({
-      msg,
-      type: type === "ERROR" ? "ERROR" : "SUCCESS",
-    });
-  }
+  getActiveHost()?.ui.showSnack(msg, type);
   ui.snack = { msg, type, id: ++snackSeq };
   if (snackTimer) clearTimeout(snackTimer);
   snackTimer = setTimeout(() => {

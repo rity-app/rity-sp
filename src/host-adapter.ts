@@ -155,6 +155,20 @@ export function resolveHostAdapter(
     : createSpHostAdapter(apiOrHost, fetchImpl);
 }
 
+let activeHost: HostAdapter | null = null;
+
+export function setActiveHost(host: HostAdapter | null): void {
+  activeHost = host;
+}
+
+export function getActiveHost(): HostAdapter | null {
+  if (activeHost) return activeHost;
+  if (typeof PluginAPI !== "undefined" && PluginAPI) {
+    return createSpHostAdapter(PluginAPI);
+  }
+  return null;
+}
+
 export function createSpHostAdapter(
   rawApi: PluginAPI,
   fetchImpl: typeof fetch = fetch,

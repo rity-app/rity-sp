@@ -1,4 +1,4 @@
-import { mount } from "svelte";
+import { mount, unmount } from "svelte";
 import {
   type AgentEvent,
   autoNameConv,
@@ -26,7 +26,12 @@ import {
 } from "./conversations.ts";
 import { setDayContext } from "./date.ts";
 import { recordDiagnosticError } from "./diagnostics.ts";
-import { createSpHostAdapter, type HostAdapter } from "./host-adapter.ts";
+import {
+  createSpHostAdapter,
+  getActiveHost,
+  type HostAdapter,
+  setActiveHost,
+} from "./host-adapter.ts";
 import { syncMcpServers } from "./mcp.ts";
 import { type MergeResult, mergeImportedConversations } from "./sessions.ts";
 import { resolveSlashCommand } from "./skills.ts";
@@ -111,6 +116,11 @@ function scheduleStreamDeltaUpdate(next: StreamingRunView): void {
 }
 
 function getAppHostAdapter(): HostAdapter {
+  const active = getActiveHost();
+  if (active) {
+    appHostAdapter = active;
+    return active;
+  }
   if (!appHostAdapter) {
     appHostAdapter = createSpHostAdapter(PluginAPI);
   }
@@ -208,11 +218,10 @@ async function maybeRevertDeletedTurnActions(
   const count = undoable.length;
   const label = count === 1 ? "1 task change" : `${count} task changes`;
   let shouldRevert = false;
-  if (
-    typeof PluginAPI !== "undefined" &&
-    typeof PluginAPI.openDialog === "function"
-  ) {
-    const res = await PluginAPI.openDialog({
+  const host = getAppHostAdapter();
+  const rawApi = host.rawPluginApi;
+  if (rawApi && typeof rawApi.openDialog === "function") {
+    const res = await rawApi.openDialog({
       title: "Revert Local Task Changes?",
       htmlContent: `<p>The deleted turn(s) made <strong>${label}</strong> in Super Productivity.</p><p>Would you also like to revert those changes?</p>`,
       buttons: [
@@ -223,6 +232,12 @@ async function maybeRevertDeletedTurnActions(
     });
     if (!res || res === "Cancel") return false;
     shouldRevert = res === "Revert & Delete";
+  } else if (host.ui.confirm) {
+    shouldRevert = await host.ui.confirm(
+      "Revert Local Task Changes?",
+      `<p>The deleted turn(s) made <strong>${label}</strong> in Super Productivity.</p><p>Would you also like to revert those changes?</p>`,
+      "Revert & Delete",
+    );
   } else if (typeof globalThis.confirm === "function") {
     shouldRevert = globalThis.confirm(
       `The deleted turn(s) made ${label} in Super Productivity. Also revert those local task changes?`,
@@ -231,7 +246,6 @@ async function maybeRevertDeletedTurnActions(
   if (!shouldRevert) return true;
 
   let reverted = 0;
-  const host = getAppHostAdapter();
   for (let i = undoable.length - 1; i >= 0; i--) {
     const item = undoable[i];
     if (!item) continue;
@@ -503,10 +517,11 @@ async function compactConversation(extraInstruction = ""): Promise<void> {
   }
 
   activeAbortController = new AbortController();
+  const compactHost = getAppHostAdapter();
   try {
     const res = await runCompactTurn({
-      pluginAPI: PluginAPI,
-      host: getAppHostAdapter(),
+      pluginAPI: (compactHost.rawPluginApi ?? {}) as PluginAPI,
+      host: compactHost,
       conversations: convs,
       convId,
       extraInstruction,
@@ -603,9 +618,10 @@ async function sendMessage(
   }
 
   activeAbortController = new AbortController();
+  const turnHost = getAppHostAdapter();
   await runAgentTurn({
-    pluginAPI: PluginAPI,
-    host: getAppHostAdapter(),
+    pluginAPI: (turnHost.rawPluginApi ?? {}) as PluginAPI,
+    host: turnHost,
     conversations: convs,
     convId,
     outboundPrompt,
@@ -1156,8 +1172,9 @@ function syncThemeAttribute(): void {
     root.dataset.theme = "light";
   } else if (isDarkVar === "1" || isDarkVar === "true") {
     root.dataset.theme = "dark";
-  } else if (typeof PluginAPI !== "undefined" && PluginAPI?.cfg?.theme) {
-    root.dataset.theme = PluginAPI.cfg.theme;
+  } else {
+    const cfgTheme = getActiveHost()?.rawPluginApi?.cfg?.theme;
+    if (cfgTheme) root.dataset.theme = cfgTheme;
   }
 }
 
@@ -1284,9 +1301,14 @@ async function init(): Promise<void> {
     await buildContext();
   }
 
-  if (!ui.hostAvailable && typeof PluginAPI.registerHook === "function") {
-    const hooks = (PluginAPI.Hooks || {}) as Record<string, string>;
-    const regHook = PluginAPI.registerHook.bind(PluginAPI) as (
+  const rawApi = host.rawPluginApi;
+  if (
+    !ui.hostAvailable &&
+    rawApi &&
+    typeof rawApi.registerHook === "function"
+  ) {
+    const hooks = (rawApi.Hooks || {}) as Record<string, string>;
+    const regHook = rawApi.registerHook.bind(rawApi) as (
       hook: string,
       cb: (payload?: unknown) => void,
     ) => void;
@@ -1374,8 +1396,105 @@ function startBootstrap(): void {
   }
 }
 
-if (document.readyState === "loading") {
-  document.addEventListener("DOMContentLoaded", startBootstrap);
-} else {
-  startBootstrap();
+export interface MountEmbeddedOptions {
+  host: HostAdapter;
+  theme?: "dark" | "light";
+  mcpInvoke?: (req: unknown) => Promise<unknown>;
+}
+
+export interface MountedRityHandle {
+  unmount(): void;
+  setTheme(theme: "dark" | "light"): void;
+}
+
+async function hydrateHostState(
+  host: HostAdapter,
+  isDisposed: () => boolean,
+): Promise<void> {
+  const cfg = await loadConfig(host);
+  if (isDisposed()) return;
+  ui.config = cfg;
+
+  const mem = await loadMemory(host);
+  if (isDisposed()) return;
+  ui.workingMemory = mem;
+  setMemoryAccessor({
+    get: async () => ui.workingMemory,
+    set: async (val) => {
+      ui.workingMemory = val || "";
+      await saveMemory(host, ui.workingMemory);
+    },
+  });
+
+  const rawConversations = await loadConversations(host);
+  if (isDisposed()) return;
+  const convs: ConversationsStore = rawConversations || {
+    activeId: null,
+    list: [],
+  };
+  let activeConv = convs.list.find((c) => c.id === convs.activeId);
+  if (!activeConv) {
+    activeConv = createConversation("New Chat");
+    convs.list.push(activeConv);
+    convs.activeId = activeConv.id;
+    convs.metaUpdatedAt = Date.now();
+  }
+  ui.conversations = convs;
+  ui.messages = (activeConv.messages || []).slice();
+  ui.tokenStats = restoreStats(activeConv.tokenStats);
+  ui.turnActions = (activeConv.modifiedTurnItems || []).slice();
+  if (isDisposed()) return;
+  await buildContext();
+}
+
+export function mountEmbeddedApp(
+  target: HTMLElement,
+  options: MountEmbeddedOptions,
+): MountedRityHandle {
+  let disposed = false;
+  setActiveHost(options.host);
+  appHostAdapter = options.host;
+  const applyTheme = (t: "dark" | "light") => {
+    target.dataset.theme = t;
+    if (typeof document !== "undefined") {
+      document.documentElement.dataset.theme = t;
+    }
+  };
+  if (options.theme) {
+    applyTheme(options.theme);
+  }
+  const instance = mount(App, {
+    target,
+    props: { actions: buildActions() },
+  });
+  void hydrateHostState(options.host, () => disposed);
+
+  return {
+    unmount() {
+      disposed = true;
+      cancelPendingStreamRaf();
+      if (dataChangedTimer) {
+        clearTimeout(dataChangedTimer);
+        dataChangedTimer = null;
+      }
+      if (activeAbortController) {
+        activeAbortController.abort();
+        activeAbortController = null;
+      }
+      void unmount(instance);
+      appHostAdapter = null;
+      setActiveHost(null);
+    },
+    setTheme(t: "dark" | "light") {
+      applyTheme(t);
+    },
+  };
+}
+
+if (typeof document !== "undefined" && document.getElementById("app")) {
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", startBootstrap);
+  } else {
+    startBootstrap();
+  }
 }

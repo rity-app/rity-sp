@@ -9,6 +9,7 @@
     PROVIDERS,
   } from "../config.ts";
   import { generateDiagnosticDump } from "../diagnostics.ts";
+  import { getActiveHost } from "../host-adapter.ts";
   import { getMcpStatusSummary, syncMcpServers } from "../mcp.ts";
   import { loadCatalogIntoState } from "../models.ts";
   import { type MergeResult, parseSessionImport } from "../sessions.ts";
@@ -31,6 +32,7 @@
     saveConfig,
     saveConversations,
   } from "../storage.ts";
+  import { toStorageApi } from "../storage/shared.ts";
   import type { Conversation, PluginConfig, ProviderId } from "../types.ts";
   import Modal from "./Modal.svelte";
   import ConnectionTab from "./settings/ConnectionTab.svelte";
@@ -111,14 +113,9 @@
     content: string,
     mimeType: string,
   ): Promise<void> {
-    const api =
-      typeof PluginAPI !== "undefined"
-        ? (PluginAPI as PluginAPI & {
-            downloadFile?: (name: string, data: string) => Promise<void>;
-          })
-        : null;
-    if (api && typeof api.downloadFile === "function") {
-      await api.downloadFile(filename, content);
+    const host = getActiveHost();
+    if (host?.workspace.downloadFile) {
+      await host.workspace.downloadFile(filename, content);
       return;
     }
     const blob = new Blob([content], { type: mimeType || "text/plain" });
@@ -150,10 +147,7 @@
         ui.hostAvailable && Array.isArray(ui.hostMcpSummary)
           ? ui.hostMcpSummary
           : getMcpStatusSummary(),
-      hostCfg:
-        typeof PluginAPI !== "undefined" && PluginAPI?.cfg
-          ? PluginAPI.cfg
-          : null,
+      hostCfg: getActiveHost()?.rawPluginApi?.cfg ?? null,
       userAgent: typeof navigator !== "undefined" ? navigator.userAgent : "",
     });
     return JSON.stringify(dump, null, 2);
@@ -262,9 +256,12 @@
           ? ui.config.baseUrl || ""
           : "";
     }
-    const storedKey = await loadProviderApiKey(PluginAPI, nextProv, {
-      allowLegacyFallback: nextProv === "openrouter",
-    });
+    const host = getActiveHost();
+    const storedKey = host
+      ? await loadProviderApiKey(toStorageApi(host), nextProv, {
+          allowLegacyFallback: nextProv === "openrouter",
+        })
+      : "";
     draft.apiKey = storedKey || "";
     draft.model =
       ui.config?.providerModels?.[nextProv] ||
@@ -447,18 +444,25 @@
 
     ui.config = cfg;
     const wasChatSyncOff = prevConfig?.syncConversations === false;
-    await saveConfig(PluginAPI, cfg);
-    if (wasChatSyncOff && cfg.syncConversations !== false && ui.conversations) {
-      // Re-enabled: upload chats that were kept local-only while sync was off.
-      const convs = ui.conversations;
-      await saveConversations(
-        PluginAPI,
-        convs,
-        ui.messages,
-        ui.tokenStats,
-        ui.turnActions,
-        { dirtyIds: convs.list.map((c) => c.id), metaDirty: true },
-      );
+    const host = getActiveHost();
+    if (host) {
+      await saveConfig(host, cfg);
+      if (
+        wasChatSyncOff &&
+        cfg.syncConversations !== false &&
+        ui.conversations
+      ) {
+        // Re-enabled: upload chats that were kept local-only while sync was off.
+        const convs = ui.conversations;
+        await saveConversations(
+          host,
+          convs,
+          ui.messages,
+          ui.tokenStats,
+          ui.turnActions,
+          { dirtyIds: convs.list.map((c) => c.id), metaDirty: true },
+        );
+      }
     }
     if (ui.hostAvailable) {
       postToHost({ type: "sync-mcp", force: true });
@@ -477,23 +481,12 @@
       const incoming = parsed.conversations;
       if (currentCount + incoming.length > MAX_CONVERSATIONS) {
         const msg = `Importing ${incoming.length} chat(s) will exceed the ${MAX_CONVERSATIONS}-chat limit and evict oldest chats. Continue?`;
-        let ok = true;
-        if (
-          typeof PluginAPI !== "undefined" &&
-          typeof PluginAPI.openDialog === "function"
-        ) {
-          const res = await PluginAPI.openDialog({
-            title: "Import Sessions",
-            htmlContent: `<p>${msg}</p>`,
-            buttons: [
-              { label: "Cancel" },
-              { label: "Import", color: "primary", raised: true },
-            ],
-          });
-          ok = res === "Import";
-        } else if (typeof globalThis.confirm === "function") {
-          ok = globalThis.confirm(msg);
-        }
+        const host = getActiveHost();
+        const ok = host
+          ? await host.ui.confirm("Import Sessions", `<p>${msg}</p>`, "Import")
+          : typeof globalThis.confirm === "function"
+            ? globalThis.confirm(msg)
+            : true;
         if (!ok) return;
       }
       const res = await onImportConversations(incoming);

@@ -3,7 +3,9 @@
   "entry": [
     "src/app.ts!",
     "src/host.ts!",
+    "src/embed.ts!",
     "vite.host.config.ts",
+    "vite.embed.config.ts",
     "scripts/*.{js,mjs}",
     "test/*.test.ts"
   ],
@@ -13,6 +15,7 @@
     "scripts/**/*.{js,mjs}",
     "evals/**/*.ts"
   ],
+  "ignore": ["dist-embed/**"],
   "ignoreDependencies": ["@sveltejs/ts-content-mapper"],
   "ignoreBinaries": ["gitleaks", "trivy"]
 }

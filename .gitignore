@@ -8,6 +8,7 @@ index.html
 plugin.js
 .build-tmp/
 .build-tmp-host/
+dist-embed/
 .vitest/
 
 # Logs & debug outputs

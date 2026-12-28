@@ -11,6 +11,7 @@
     PROVIDERS,
   } from "../config.ts";
   import { getLocalTodayStr } from "../date.ts";
+  import { getActiveHost } from "../host-adapter.ts";
   import { getMcpStatusSummary } from "../mcp.ts";
   import { formatTokens, loadCatalogIntoState } from "../models.ts";
   import {
@@ -21,6 +22,7 @@
     ui,
   } from "../state.svelte.ts";
   import { loadProviderApiKey, saveConfig } from "../storage.ts";
+  import { toStorageApi } from "../storage/shared.ts";
   import type { PluginConfig, ProviderId } from "../types.ts";
   import MarkdownBody from "./MarkdownBody.svelte";
 
@@ -121,14 +123,20 @@
       }
     }
     ui.config = next;
-    await saveConfig(PluginAPI, next);
+    const host = getActiveHost();
+    if (host) {
+      await saveConfig(host, next);
+    }
   }
 
   async function handleProviderChange(nextProvider: ProviderId): Promise<void> {
     const preset = PROVIDERS[nextProvider];
-    const storedKey = await loadProviderApiKey(PluginAPI, nextProvider, {
-      allowLegacyFallback: nextProvider === "openrouter",
-    });
+    const host = getActiveHost();
+    const storedKey = host
+      ? await loadProviderApiKey(toStorageApi(host), nextProvider, {
+          allowLegacyFallback: nextProvider === "openrouter",
+        })
+      : "";
     const nextModel = ui.config?.providerModels?.[nextProvider] || "";
     const nextBaseUrl = preset?.baseUrl
       ? preset.baseUrl
