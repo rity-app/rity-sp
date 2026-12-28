@@ -1,0 +1,79 @@
+name: Manual LLM Eval & A/B Benchmark
+
+on:
+  workflow_dispatch:
+    inputs:
+      suite:
+        description: "Evaluation suite to run"
+        type: choice
+        options:
+          - regression
+          - context-ab
+          - all
+        default: regression
+      models:
+        description: "Comma-separated model IDs"
+        type: string
+        default: "openai/gpt-4o-mini"
+      trials:
+        description: "Number of trials per scenario"
+        type: string
+        default: "1"
+      ab_builtin:
+        description: "Built-in A/B preset name (optional)"
+        type: string
+        default: ""
+      judge:
+        description: "Enable LLM-as-a-judge scoring"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  eval:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Enable Corepack
+        run: corepack enable
+
+      - name: Setup Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "24"
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Run eval harness
+        env:
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          GOOGLE_API_KEY: ${{ secrets.GOOGLE_API_KEY }}
+          EVAL_SUITE: ${{ inputs.suite }}
+          EVAL_MODELS: ${{ inputs.models }}
+          EVAL_TRIALS: ${{ inputs.trials }}
+          EVAL_AB_BUILTIN: ${{ inputs.ab_builtin }}
+          EVAL_JUDGE: ${{ inputs.judge }}
+        run: |
+          args=(--suite "$EVAL_SUITE" --models "$EVAL_MODELS" --trials "$EVAL_TRIALS")
+          if [ -n "$EVAL_AB_BUILTIN" ]; then
+            args+=(--ab-builtin "$EVAL_AB_BUILTIN")
+          fi
+          if [ "$EVAL_JUDGE" = "true" ]; then
+            args+=(--judge)
+          fi
+          node evals/runner.ts "${args[@]}"
+
+      - name: Upload eval results
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: eval-results
+          path: evals/results/

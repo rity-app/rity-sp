@@ -1,0 +1,76 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+
+      - name: Secret scan (Gitleaks)
+        uses: gitleaks/gitleaks-action@ff98106e4c7b2bc287b24eaf42907196329070c7 # v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Vulnerability & misconfig scan (Trivy)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: "fs"
+          scan-ref: "."
+          trivy-config: "trivy.yaml"
+
+      - name: Enable Corepack
+        run: corepack enable
+
+      - name: Setup Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Vite+ check (Oxfmt + Oxlint + TS 7)
+        run: pnpm exec vp check
+
+      - name: Svelte typecheck (svelte-check --tsgo)
+        run: pnpm run typecheck:svelte
+
+      - name: Dead code check (Knip)
+        run: pnpm run deadcode
+
+      - name: Guard against TS/lint suppressions and skipped tests
+        run: |
+          if grep -rnE '@ts-(ignore|nocheck|expect-error)' src/ test/; then
+            echo "Blocked: TypeScript suppression comments are forbidden." >&2
+            exit 1
+          fi
+          if grep -rnE '(oxlint-disable|@public\b)' src/; then
+            echo "Blocked: oxlint-disable and @public suppression tags are forbidden in src/." >&2
+            exit 1
+          fi
+          if grep -rnE '\b(test|it|describe)\.(only|skip)\(' test/; then
+            echo "Blocked: .only() / .skip() test modifiers are forbidden." >&2
+            exit 1
+          fi
+
+      - name: Unit & Svelte DOM tests (Vitest 5)
+        run: pnpm exec vp test run
+
+      - name: Build & verify bundle size
+        run: pnpm run build
+
+      - name: Verify package inputs
+        run: pnpm run package:check

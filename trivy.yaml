@@ -1,0 +1,18 @@
+scan:
+  scanners:
+    - vuln
+    - misconfig
+  skip-dirs:
+    - node_modules
+    - graphify-out
+    - .git
+
+vulnerability:
+  ignore-unfixed: true
+
+severity:
+  - HIGH
+  - CRITICAL
+
+format: table
+exit-code: 1

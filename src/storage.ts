@@ -1,0 +1,340 @@
+import * as z from "zod/mini";
+import {
+  CONFIG_KEY,
+  CONFIG_SYNC_KEY,
+  inferProvider,
+  MEMORY_KEY,
+  MEMORY_SYNC_KEY,
+  PENDING_ACTION_KEY,
+  PENDING_ACTION_SYNC_KEY,
+} from "./config.ts";
+import { recordDiagnosticError } from "./diagnostics.ts";
+import {
+  loadMcpAuthTokens,
+  loadProviderApiKey,
+  saveMcpAuthTokens,
+  saveProviderApiKey,
+} from "./storage/secrets.ts";
+import {
+  applyConversationSyncSetting,
+  type StorageInput,
+  supportsKeyedSync,
+  toStorageApi,
+  withStorageLock,
+} from "./storage/shared.ts";
+import type { PluginConfig } from "./types.ts";
+
+export {
+  createConversation,
+  loadConversations,
+  saveConversations,
+  saveConversationsSyncBackup,
+  sliceMessagesSafely,
+} from "./storage/conversations-store.ts";
+export { loadProviderApiKey } from "./storage/secrets.ts";
+export {
+  setConversationSyncEnabled,
+  type StorageInput,
+} from "./storage/shared.ts";
+export {
+  SYNC_TEXT_ATTACHMENT_MAX_CHARS,
+  SYNC_TOOL_CONTENT_MAX_CHARS,
+} from "./storage/sync-slim.ts";
+
+export interface PendingActionPayload {
+  type?: string;
+  taskId?: string;
+  prompt?: string;
+  mode?: string;
+  timestamp?: number;
+  cleared?: boolean;
+  [key: string]: unknown;
+}
+
+const StoredConfigSchema = z.looseObject({
+  provider: z.optional(z.string()),
+  model: z.optional(z.string()),
+  baseUrl: z.optional(z.string()),
+  apiKey: z.optional(z.string()),
+});
+
+function parseStoredConfig(raw: string, source: string): PluginConfig | null {
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    const res = StoredConfigSchema.safeParse(parsed);
+    if (!res.success) {
+      recordDiagnosticError(source, "Invalid stored config shape");
+      return null;
+    }
+    return parsed as PluginConfig;
+  } catch (e) {
+    recordDiagnosticError(source, e);
+    return null;
+  }
+}
+
+export async function loadConfig(
+  rawPluginAPI: StorageInput,
+): Promise<PluginConfig | null> {
+  const pluginAPI = toStorageApi(rawPluginAPI);
+  try {
+    let cfg: PluginConfig | null = null;
+    let parsed: Record<string, unknown> | null = null;
+    const keyed = supportsKeyedSync(pluginAPI);
+
+    if (keyed) {
+      const keyedRaw = await pluginAPI.loadSyncedData(CONFIG_SYNC_KEY);
+      if (keyedRaw) {
+        cfg = parseStoredConfig(keyedRaw, "storage:loadConfigKeyed");
+      }
+    }
+
+    if (!cfg) {
+      const raw = await pluginAPI.loadSyncedData();
+      if (raw) {
+        parsed = JSON.parse(raw) as Record<string, unknown>;
+        if (parsed?.[CONFIG_KEY]) {
+          cfg = { ...(parsed[CONFIG_KEY] as PluginConfig) };
+          if (keyed) {
+            const migratedCfg = { ...cfg };
+            delete migratedCfg.apiKey;
+            await withStorageLock(async () => {
+              await pluginAPI.persistDataSynced(
+                JSON.stringify(migratedCfg),
+                CONFIG_SYNC_KEY,
+              );
+              if (parsed) {
+                delete parsed[CONFIG_KEY];
+                await pluginAPI.persistDataSynced(JSON.stringify(parsed));
+              }
+            });
+          }
+        }
+      }
+    }
+
+    if (!cfg && typeof localStorage !== "undefined") {
+      try {
+        const backup = localStorage.getItem("ai-assistant-config-backup");
+        if (backup) {
+          cfg = parseStoredConfig(backup, "storage:loadConfigBackup");
+        }
+      } catch (e) {
+        recordDiagnosticError("storage:loadConfigBackupRead", e);
+      }
+    }
+
+    const provider = inferProvider(cfg);
+    let apiKey = await loadProviderApiKey(pluginAPI, provider, {
+      allowLegacyFallback: provider === "openrouter",
+    });
+
+    if (cfg?.apiKey) {
+      if (!apiKey) {
+        apiKey = cfg.apiKey;
+      }
+      delete cfg.apiKey;
+      if (keyed) {
+        await withStorageLock(async () => {
+          await pluginAPI.persistDataSynced(
+            JSON.stringify(cfg),
+            CONFIG_SYNC_KEY,
+          );
+        });
+      } else if (parsed?.[CONFIG_KEY]) {
+        delete (parsed[CONFIG_KEY] as PluginConfig).apiKey;
+        await withStorageLock(async () => {
+          await pluginAPI.persistDataSynced(JSON.stringify(parsed));
+        });
+      }
+    }
+
+    if (apiKey) {
+      await saveProviderApiKey(pluginAPI, provider, apiKey);
+    }
+
+    const mcpAuthTokens = await loadMcpAuthTokens(pluginAPI);
+
+    applyConversationSyncSetting(cfg);
+    if (cfg || apiKey) {
+      return {
+        ...cfg,
+        provider,
+        apiKey: apiKey || "",
+        ...(Object.keys(mcpAuthTokens).length > 0 ? { mcpAuthTokens } : {}),
+      };
+    }
+  } catch (e) {
+    console.error("[AI] loadConfig error:", e);
+  }
+  return null;
+}
+
+export async function saveConfig(
+  rawPluginAPI: StorageInput,
+  cfg: PluginConfig,
+): Promise<void> {
+  const pluginAPI = toStorageApi(rawPluginAPI);
+  applyConversationSyncSetting(cfg);
+  return withStorageLock(async () => {
+    try {
+      const provider = inferProvider(cfg);
+      const apiKey = cfg.apiKey || "";
+
+      await saveProviderApiKey(pluginAPI, provider, apiKey);
+      if (cfg.mcpAuthTokens !== undefined) {
+        await saveMcpAuthTokens(pluginAPI, cfg.mcpAuthTokens);
+      }
+
+      const syncedCfg: PluginConfig = { ...cfg, provider };
+      delete syncedCfg.apiKey;
+      delete syncedCfg.mcpAuthTokens;
+
+      await pluginAPI.persistDataSynced(
+        JSON.stringify(syncedCfg),
+        CONFIG_SYNC_KEY,
+      );
+
+      if (typeof localStorage !== "undefined") {
+        try {
+          localStorage.setItem(
+            "ai-assistant-config-backup",
+            JSON.stringify(syncedCfg),
+          );
+        } catch (e) {
+          recordDiagnosticError("storage:config-backup", e);
+        }
+      }
+    } catch (e) {
+      recordDiagnosticError("storage:saveConfig", e);
+      console.error("[AI] saveConfig error:", e);
+    }
+  });
+}
+
+export async function queuePendingAction(
+  rawPluginAPI: StorageInput,
+  actionPayload: PendingActionPayload,
+): Promise<void> {
+  const pluginAPI = toStorageApi(rawPluginAPI);
+  return withStorageLock(async () => {
+    const payload: PendingActionPayload = {
+      ...actionPayload,
+      timestamp: Date.now(),
+    };
+    await pluginAPI.persistDataSynced(
+      JSON.stringify(payload),
+      PENDING_ACTION_SYNC_KEY,
+    );
+  });
+}
+
+export async function consumePendingAction(
+  rawPluginAPI: StorageInput,
+): Promise<PendingActionPayload | null> {
+  const pluginAPI = toStorageApi(rawPluginAPI);
+  return withStorageLock(async () => {
+    try {
+      if (supportsKeyedSync(pluginAPI)) {
+        const keyedRaw = await pluginAPI.loadSyncedData(
+          PENDING_ACTION_SYNC_KEY,
+        );
+        if (keyedRaw) {
+          let pending: PendingActionPayload | null = null;
+          try {
+            pending = JSON.parse(keyedRaw) as PendingActionPayload;
+          } catch (e) {
+            recordDiagnosticError("storage:parsePendingAction", e);
+          }
+          if (pending && !pending.cleared) {
+            await pluginAPI.persistDataSynced(
+              JSON.stringify({ cleared: true }),
+              PENDING_ACTION_SYNC_KEY,
+            );
+            if (Date.now() - (pending.timestamp || 0) <= 60000) {
+              return pending;
+            }
+            return null;
+          }
+        }
+      }
+
+      const raw = await pluginAPI.loadSyncedData();
+      if (!raw) return null;
+      const data = JSON.parse(raw) as Record<string, unknown>;
+      const pending = data?.[PENDING_ACTION_KEY] as
+        | PendingActionPayload
+        | undefined;
+      if (!pending) return null;
+      delete data[PENDING_ACTION_KEY];
+      await pluginAPI.persistDataSynced(JSON.stringify(data));
+      if (Date.now() - (pending.timestamp || 0) > 60000) return null;
+      return pending;
+    } catch (e) {
+      recordDiagnosticError("storage:consumePendingAction", e);
+      return null;
+    }
+  });
+}
+
+export async function loadMemory(rawPluginAPI: StorageInput): Promise<string> {
+  const pluginAPI = toStorageApi(rawPluginAPI);
+  try {
+    const keyed = supportsKeyedSync(pluginAPI);
+    if (keyed) {
+      const keyedRaw = await pluginAPI.loadSyncedData(MEMORY_SYNC_KEY);
+      if (typeof keyedRaw === "string") {
+        return keyedRaw;
+      }
+    }
+
+    const raw = await pluginAPI.loadSyncedData();
+    if (raw) {
+      const parsed = JSON.parse(raw) as Record<string, unknown>;
+      if (parsed && typeof parsed[MEMORY_KEY] === "string") {
+        const mem = parsed[MEMORY_KEY];
+        if (keyed) {
+          await withStorageLock(async () => {
+            await pluginAPI.persistDataSynced(mem, MEMORY_SYNC_KEY);
+            delete parsed[MEMORY_KEY];
+            await pluginAPI.persistDataSynced(JSON.stringify(parsed));
+          });
+        }
+        return mem;
+      }
+    }
+    if (typeof localStorage !== "undefined") {
+      const local = localStorage.getItem("ai-assistant-memory-backup");
+      if (local) return local;
+    }
+  } catch (e) {
+    recordDiagnosticError("storage:loadMemory", e);
+    console.warn("[AI] loadMemory error:", e);
+  }
+  return "";
+}
+
+export async function saveMemory(
+  rawPluginAPI: StorageInput,
+  memoryText: string,
+): Promise<boolean> {
+  const pluginAPI = toStorageApi(rawPluginAPI);
+  return withStorageLock(async () => {
+    try {
+      const trimmed = String(memoryText || "").trim();
+      await pluginAPI.persistDataSynced(trimmed, MEMORY_SYNC_KEY);
+      if (typeof localStorage !== "undefined") {
+        try {
+          localStorage.setItem("ai-assistant-memory-backup", trimmed);
+        } catch (e) {
+          recordDiagnosticError("storage:memory-backup", e);
+        }
+      }
+      return true;
+    } catch (e) {
+      recordDiagnosticError("storage:saveMemory", e);
+      console.error("[AI] saveMemory error:", e);
+      return false;
+    }
+  });
+}

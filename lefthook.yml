@@ -1,0 +1,17 @@
+pre-commit:
+  parallel: true
+  commands:
+    vp-check:
+      run: pnpm exec vp check
+    svelte-check:
+      run: pnpm run typecheck:svelte
+    secrets:
+      run: gitleaks protect --staged --redact
+
+pre-push:
+  parallel: true
+  commands:
+    knip:
+      run: pnpm exec knip
+    tests:
+      run: pnpm exec vp test run

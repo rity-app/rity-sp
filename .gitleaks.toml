@@ -1,0 +1,14 @@
+title = "Super Productivity AI Assistant Gitleaks Config"
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Synthetic test fixture API keys in unit tests"
+paths = ['''^test/''']
+regexes = [
+  '''sk-secret-123''',
+  '''sk-legacy-openrouter''',
+  '''AIza-google-456''',
+  '''AIza-test''',
+]

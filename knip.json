@@ -1,0 +1,18 @@
+{
+  "$schema": "https://unpkg.com/knip@6/schema.json",
+  "entry": [
+    "src/app.ts!",
+    "src/host.ts!",
+    "vite.host.config.ts",
+    "scripts/*.{js,mjs}",
+    "test/*.test.ts"
+  ],
+  "project": [
+    "src/**/*.{ts,svelte}",
+    "test/**/*.ts",
+    "scripts/**/*.{js,mjs}",
+    "evals/**/*.ts"
+  ],
+  "ignoreDependencies": ["@sveltejs/ts-content-mapper"],
+  "ignoreBinaries": ["gitleaks", "trivy"]
+}

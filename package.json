@@ -1,0 +1,63 @@
+{
+  "name": "rity-sp",
+  "version": "2.0.0",
+  "private": true,
+  "homepage": "https://github.com/rity-app/rity-sp#readme",
+  "bugs": {
+    "url": "https://github.com/rity-app/rity-sp/issues"
+  },
+  "license": "PolyForm-Internal-Use-1.0.0",
+  "author": "DrKief",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/rity-app/rity-sp.git"
+  },
+  "type": "module",
+  "scripts": {
+    "dev": "vp dev --host 127.0.0.1 --port 8765",
+    "build": "vp build && vp build --config vite.host.config.ts",
+    "test": "vp test run",
+    "typecheck": "tsc --noEmit && pnpm run typecheck:svelte",
+    "typecheck:svelte": "svelte-check --tsgo --tsconfig ./tsconfig.svelte.json",
+    "deadcode": "knip",
+    "format": "vp check --fix",
+    "check": "vp check && pnpm run typecheck:svelte && knip && vp test run",
+    "package": "pnpm run build && node scripts/package.js",
+    "package:list": "node scripts/package.js --list",
+    "package:check": "node scripts/package.js --dry-run",
+    "package:max": "node scripts/package.js --level 9 --verbose",
+    "eval": "node evals/runner.ts",
+    "hooks:install": "lefthook install",
+    "version": "node --input-type=commonjs -e \"const fs=require('fs'),v=JSON.parse(fs.readFileSync('package.json','utf8')).version;fs.writeFileSync('manifest.json',fs.readFileSync('manifest.json','utf8').replace(/(\\\"version\\\"\\s*:\\s*)\\\"[^\\\"]*\\\"/,(_,p)=>p+JSON.stringify(v)))\"",
+    "scan:secrets": "gitleaks detect --redact --verbose",
+    "scan:vulns": "trivy fs --config trivy.yaml ."
+  },
+  "dependencies": {
+    "dompurify": "^3.5.1",
+    "marked": "^18.4.2",
+    "svelte": "^5.61.1",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@iconify-json/lucide": "^1.2.166",
+    "@super-productivity/plugin-api": "^20.3.2",
+    "@sveltejs/ts-content-mapper": "^0.2.1",
+    "@sveltejs/vite-plugin-svelte": "^7.3.3",
+    "@testing-library/jest-dom": "^8.0.0",
+    "@testing-library/svelte": "^5.4.2",
+    "@types/jsdom": "^30.0.0",
+    "@types/node": "^26.6.12",
+    "jsdom": "^31.3.0",
+    "knip": "^6.56.2",
+    "lefthook": "^2.3.3",
+    "svelte-check": "^4.8.1",
+    "typescript": "^7.0.2",
+    "unplugin-icons": "^24.0.1",
+    "vite-plugin-singlefile": "^2.3.4",
+    "vite-plus": "catalog:"
+  },
+  "engines": {
+    "node": "^22.18.0 || ^24.11.0 || >=26.0.0"
+  },
+  "packageManager": "pnpm@12.29.0"
+}

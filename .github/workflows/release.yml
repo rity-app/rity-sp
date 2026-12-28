@@ -1,0 +1,70 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Enable Corepack
+        run: corepack enable
+
+      - name: Setup Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Verify tag matches manifest.json and package.json
+        run: |
+          TAG_VERSION="${GITHUB_REF_NAME#v}"
+          MANIFEST_VERSION=$(node -p "require('./manifest.json').version")
+          PKG_VERSION=$(node -p "require('./package.json').version")
+          if [ "$TAG_VERSION" != "$MANIFEST_VERSION" ] || [ "$TAG_VERSION" != "$PKG_VERSION" ]; then
+            echo "Tag v$TAG_VERSION does not match manifest.json ($MANIFEST_VERSION) / package.json ($PKG_VERSION)"
+            exit 1
+          fi
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Vite+ check (Oxfmt + Oxlint + TS 7)
+        run: pnpm exec vp check
+
+      - name: Svelte typecheck (svelte-check --tsgo)
+        run: pnpm run typecheck:svelte
+
+      - name: Dead code check (Knip)
+        run: pnpm run deadcode
+
+      - name: Unit & Svelte DOM tests (Vitest 5)
+        run: pnpm exec vp test run
+
+      - name: Build & package plugin zip
+        run: pnpm run package
+
+      - name: Compute SHA-256
+        id: hash
+        run: |
+          SHA=$(sha256sum rity-sp.zip | awk '{print $1}')
+          echo "sha256=$SHA" >> "$GITHUB_OUTPUT"
+          echo "SHA-256: $SHA"
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
+        with:
+          files: rity-sp.zip
+          generate_release_notes: true
+          body: |
+            ### Verification
+            - **Package:** `rity-sp.zip`
+            - **SHA-256:** `${{ steps.hash.outputs.sha256 }}`

@@ -1,0 +1,32 @@
+name: SP Plugin API Watch
+
+on:
+  schedule:
+    - cron: "0 9 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check-upstream:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24
+
+      - name: Compare @super-productivity/plugin-api version
+        run: |
+          CURRENT=$(node -p "JSON.parse(require('fs').readFileSync('package.json','utf8')).devDependencies['@super-productivity/plugin-api']")
+          LATEST=$(npm view @super-productivity/plugin-api version)
+          echo "Installed range: $CURRENT"
+          echo "Latest on npm:   $LATEST"
+          CLEAN="${CURRENT#^}"
+          if [ "$CLEAN" != "$LATEST" ]; then
+            echo "::notice::New @super-productivity/plugin-api version available: $LATEST (currently $CURRENT)"
+          fi

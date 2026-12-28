@@ -1,0 +1,5 @@
+#!/usr/bin/env sh
+
+if command -v graphify >/dev/null 2>&1; then
+  (graphify update . >/dev/null 2>&1 || true) &
+fi

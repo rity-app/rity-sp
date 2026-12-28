@@ -1,0 +1,28 @@
+#!/usr/bin/env sh
+set -e
+
+if command -v gitleaks >/dev/null 2>&1; then
+  gitleaks protect --staged --redact --verbose
+else
+  echo "[pre-commit] Warning: gitleaks not installed, skipping local secret scan." >&2
+fi
+
+if git diff --cached -U0 -- '*.ts' '*.svelte' | grep -qE '^\+[^+].*(@ts-ignore|@ts-nocheck|@ts-expect-error)'; then
+  echo "[pre-commit] Blocked: TypeScript suppression comments (@ts-ignore/@ts-nocheck/@ts-expect-error) are forbidden." >&2
+  exit 1
+fi
+
+if git diff --cached -U0 -- 'src/*.ts' 'src/**/*.ts' 'src/**/*.svelte' | grep -qE '^\+[^+].*(biome-ignore|@public\b)'; then
+  echo "[pre-commit] Blocked: biome-ignore and @public suppression tags are forbidden in src/." >&2
+  exit 1
+fi
+
+if git diff --cached -U0 -- 'test/*.ts' 'test/**/*.ts' | grep -qE '^\+[^+].*\b(test|it|describe)\.(only|skip)\('; then
+  echo "[pre-commit] Blocked: .only() / .skip() test modifiers are forbidden." >&2
+  exit 1
+fi
+
+pnpm exec vp check
+pnpm run typecheck
+pnpm run deadcode
+pnpm test
