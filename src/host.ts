@@ -144,7 +144,7 @@ function getMcpRefreshKey(config: PluginConfig): string {
     .sort(([a], [b]) => a.localeCompare(b))
     .map(([k, v]) => {
       const val = String(v || "");
-      return `${k}:${val.length}:${val.slice(-4)}`;
+      return `${k}:${fingerprintSecret(val).fp ?? ""}`;
     })
     .join("|");
   return `${endpointsKey}#${tokenEntries}`;
@@ -437,6 +437,10 @@ async function handleCompactTurn(msg: RunCompactPayload): Promise<void> {
     ) {
       postToIframe({ type: "compact-aborted", convId: msg.convId });
     } else {
+      const alreadyLogged = e instanceof Error && e.name === "HttpError";
+      logDiagnostic(alreadyLogged ? "debug" : "error", "host:compact", e, {
+        convId: msg.convId,
+      });
       postToIframe({
         type: "error",
         convId: msg.convId,

@@ -648,7 +648,11 @@ export function generateDiagnosticDump({
       activeTasksSampleCount,
       totalActiveTaskCount,
       hostAvailable,
-      mcpStatus,
+      mcpStatus: mcpStatus.map((s) => ({
+        ...s,
+        url: sanitizeUrlForDiagnostics(s.url, s.url),
+        error: s.error ? redactSensitiveText(s.error, 200) : null,
+      })),
     },
     recentCacheHitRate,
     recentTurnMetrics,

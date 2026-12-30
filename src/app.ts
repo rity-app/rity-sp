@@ -1376,8 +1376,19 @@ function setupHostMessageListener(): void {
         const resolve = handshakeResolve;
         handshakeResolve = null;
         resolve(data);
-      } else if (!ui.isProcessing && data.activeRun?.status === "running") {
-        attachToActiveRun(data.activeRun);
+      } else {
+        const bridged = getAppHostAdapter();
+        recordBridgeDiagnosticState({ handshake: "ok" });
+        if (!ui.isProcessing && data.activeRun?.status === "running") {
+          attachToActiveRun(data.activeRun);
+        }
+        if (bridged.secretsAvailable && !ui.isProcessing) {
+          void loadConfig(bridged)
+            .then((cfg) => {
+              if (!ui.isProcessing) ui.config = cfg;
+            })
+            .catch(() => {});
+        }
       }
       return;
     }
@@ -1527,6 +1538,7 @@ async function init(): Promise<void> {
     /* ignore */
   }
 
+  const hostState = await performHostHandshake();
   const host = getAppHostAdapter();
   ui.config = await loadConfig(host);
   ui.workingMemory = await loadMemory(host);
@@ -1585,12 +1597,7 @@ async function init(): Promise<void> {
     syncMessagesSignalFromActive();
   }
 
-  const hostState = await performHostHandshake();
   if (hostState) {
-    const bridged = getAppHostAdapter();
-    if (bridged.secretsAvailable) {
-      ui.config = await loadConfig(bridged);
-    }
     if (hostState.currentTaskId !== undefined) {
       ui.currentTaskId = hostState.currentTaskId;
       setActiveTaskId(ui.currentTaskId);

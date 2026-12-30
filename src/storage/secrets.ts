@@ -175,7 +175,7 @@ export async function saveProviderApiKey(
   pluginAPI: Partial<StoragePluginAPI> | null | undefined,
   provider: ProviderId,
   apiKey: string | null | undefined,
-): Promise<void> {
+): Promise<boolean> {
   const secretKey = getProviderSecretKey(provider);
   const localKey = `ai-assistant-api-key:${provider}`;
   const clean = apiKey || "";
@@ -237,6 +237,7 @@ export async function saveProviderApiKey(
       ),
     },
   );
+  return savedInSecretStore || !hasSetSecret;
 }
 
 export async function loadMcpAuthTokens(
@@ -256,7 +257,23 @@ export async function loadMcpAuthTokens(
   if (raw) {
     if (typeof localStorage !== "undefined") {
       try {
-        localStorage.removeItem(MCP_TOKENS_LOCAL_KEY);
+        const localVal = localStorage.getItem(MCP_TOKENS_LOCAL_KEY);
+        if (localVal) {
+          const secretFp = fingerprintSecret(raw, "secret-store");
+          const localFp = fingerprintSecret(localVal, "localStorage");
+          if (localFp.fp !== secretFp.fp) {
+            logDiagnostic(
+              "warn",
+              "storage:keyDrift",
+              "Discarding local MCP tokens that differ from secret-store",
+              {
+                secretFp: secretFp.fp,
+                localFp: localFp.fp,
+              },
+            );
+          }
+          localStorage.removeItem(MCP_TOKENS_LOCAL_KEY);
+        }
       } catch (e) {
         recordDiagnosticError("storage:removeLocalMcpTokens", e);
       }

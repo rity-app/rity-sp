@@ -477,7 +477,14 @@
     const wasChatSyncOff = prevConfig?.syncConversations === false;
     const host = getActiveHost();
     if (host) {
-      await saveConfig(host, cfg);
+      const saveRes = await saveConfig(host, cfg);
+      if (!saveRes.secretSaved && key) {
+        showSnack(
+          "Could not save API key to secure storage. Check Diagnostic Log.",
+          "ERROR",
+        );
+        return;
+      }
       if (
         wasChatSyncOff &&
         cfg.syncConversations !== false &&

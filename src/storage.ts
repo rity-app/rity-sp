@@ -255,15 +255,16 @@ export async function loadConfig(
 export async function saveConfig(
   rawPluginAPI: StorageInput,
   cfg: PluginConfig,
-): Promise<void> {
+): Promise<{ secretSaved: boolean }> {
   const pluginAPI = toStorageApi(rawPluginAPI);
   applyConversationSyncSetting(cfg);
   return withStorageLock(async () => {
+    let secretSaved = true;
     try {
       const provider = inferProvider(cfg);
       const apiKey = cfg.apiKey || "";
 
-      await saveProviderApiKey(pluginAPI, provider, apiKey);
+      secretSaved = await saveProviderApiKey(pluginAPI, provider, apiKey);
       if (cfg.mcpAuthTokens !== undefined) {
         await saveMcpAuthTokens(pluginAPI, cfg.mcpAuthTokens);
       }
@@ -295,11 +296,14 @@ export async function saveConfig(
         provider,
         model: cfg.model || "",
         keyInfo: fingerprintSecret(apiKey),
+        secretSaved,
         syncConversations: cfg.syncConversations !== false,
       });
+      return { secretSaved };
     } catch (e) {
       recordDiagnosticError("storage:saveConfig", e);
       console.error("[AI] saveConfig error:", e);
+      return { secretSaved: false };
     }
   });
 }
