@@ -14,6 +14,11 @@ import {
   getLocalTodayStr,
   setDayContext,
 } from "./date.ts";
+import {
+  fingerprintSecret,
+  logDiagnostic,
+  recordDiagnosticError,
+} from "./diagnostics.ts";
 import { type HostAdapter, resolveHostAdapter } from "./host-adapter.ts";
 import { getMcpStatusSummary, isMcpTool, isReadOnlyMcpTool } from "./mcp.ts";
 import { saveConversations } from "./storage.ts";
@@ -749,6 +754,16 @@ export async function runAgentTurn({
   const maxRounds = 10;
   let round = 0;
 
+  logDiagnostic("info", "agent:turn", "Turn started", {
+    convId,
+    mode: currentMode,
+    provider: config?.provider || "",
+    model: config?.model || "",
+    messageCount: messages.length,
+    attachmentCount: attachments.length,
+    keyInfo: fingerprintSecret(config?.apiKey),
+  });
+
   try {
     let response = await callOpenAI({
       msgs: getLlmMessages(messages, llmMsgOpts),
@@ -1165,8 +1180,20 @@ export async function runAgentTurn({
         updatedAt: conv.updatedAt,
         ...(hasTurnMeta ? { meta: turnMeta } : {}),
       });
+      logDiagnostic("info", "agent:turn", "Turn aborted", {
+        convId,
+        round,
+        actionCount: allActions.length,
+      });
     } else {
       const errMsg = e instanceof Error ? e.message : String(e);
+      recordDiagnosticError("agent:turn", errMsg, {
+        convId,
+        round,
+        provider: config?.provider || "",
+        model: config?.model || "",
+        actionCount: allActions.length,
+      });
       if (allActions.length > 0 || turnSteps.length > 0) {
         messages.push({
           role: "assistant",

@@ -8,7 +8,10 @@
     MAX_CONVERSATIONS,
     PROVIDERS,
   } from "../config.ts";
-  import { generateDiagnosticDump } from "../diagnostics.ts";
+  import {
+    clearDiagnosticErrors,
+    generateDiagnosticDump,
+  } from "../diagnostics.ts";
   import { getActiveHost } from "../host-adapter.ts";
   import { getMcpStatusSummary, syncMcpServers } from "../mcp.ts";
   import { loadCatalogIntoState } from "../models.ts";
@@ -130,8 +133,10 @@
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 
-  function buildDebugDumpText(): string {
-    const dump = generateDiagnosticDump({
+  function buildDebugDumpObject() {
+    const activeHost = getActiveHost();
+    const rawApi = activeHost?.rawPluginApi;
+    return generateDiagnosticDump({
       config: ui.config,
       messages: ui.messages,
       currentMode: ui.currentMode,
@@ -148,10 +153,24 @@
         ui.hostAvailable && Array.isArray(ui.hostMcpSummary)
           ? ui.hostMcpSummary
           : getMcpStatusSummary(),
-      hostCfg: getActiveHost()?.rawPluginApi?.cfg ?? null,
+      hostCfg: rawApi?.cfg ?? null,
       userAgent: typeof navigator !== "undefined" ? navigator.userAgent : "",
+      capabilities: {
+        hasRawPluginApi: Boolean(rawApi),
+        hasGetSecret: typeof rawApi?.getSecret === "function",
+        hasSetSecret: typeof rawApi?.setSecret === "function",
+        hasDeleteSecret: typeof rawApi?.deleteSecret === "function",
+        hasListSyncedDataKeys: typeof rawApi?.listSyncedDataKeys === "function",
+        hasDownloadFile:
+          typeof activeHost?.workspace.downloadFile === "function",
+        hasHttpFetch: typeof activeHost?.http.fetch === "function",
+      },
+      errorBanner: ui.errorBanner,
     });
-    return JSON.stringify(dump, null, 2);
+  }
+
+  function buildDebugDumpText(): string {
+    return JSON.stringify(buildDebugDumpObject(), null, 2);
   }
 
   async function refreshCatalog(
@@ -564,7 +583,14 @@
         {activeConv}
         onDownload={triggerFileDownload}
         onImportFile={handleImportFile}
+        onGetDiagnostics={buildDebugDumpObject}
         onRefreshDebug={() => {
+          ui.debugViewer = null;
+          draft.debugTitle = "Diagnostic Log";
+          draft.debugText = buildDebugDumpText();
+        }}
+        onClearDebug={() => {
+          clearDiagnosticErrors();
           ui.debugViewer = null;
           draft.debugTitle = "Diagnostic Log";
           draft.debugText = buildDebugDumpText();

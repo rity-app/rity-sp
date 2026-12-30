@@ -19,7 +19,9 @@
       mimeType: string,
     ) => Promise<void>;
     onImportFile: (file: File) => Promise<void>;
+    onGetDiagnostics: () => unknown;
     onRefreshDebug: () => void;
+    onClearDebug: () => void;
   }
 
   let {
@@ -27,7 +29,9 @@
     activeConv,
     onDownload,
     onImportFile,
+    onGetDiagnostics,
     onRefreshDebug,
+    onClearDebug,
   }: Props = $props();
 
   let importInputEl = $state<HTMLInputElement | null>(null);
@@ -115,6 +119,7 @@
             mode: ui.currentMode === "plan" ? "ASK" : "AUTO",
             provider: inferProvider(ui.config),
             model: ui.config?.model || "",
+            diagnostics: onGetDiagnostics(),
           });
           await onDownload(
             `chat-trace-${getLocalTodayStr()}.json`,
@@ -175,6 +180,17 @@
           onclick={onRefreshDebug}
         >
           Refresh
+        </button>
+        <button
+          type="button"
+          id="cfg-debug-clear"
+          class="inspector-text-btn"
+          onclick={() => {
+            onClearDebug();
+            showSnack("Diagnostic logs cleared.", "INFO");
+          }}
+        >
+          Clear
         </button>
         <button
           type="button"

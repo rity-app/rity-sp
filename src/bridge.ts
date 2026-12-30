@@ -5,6 +5,7 @@ import type {
   AgentEvent,
   ContextSnapshot,
 } from "./agent.ts";
+import type { DiagnosticLogEntry } from "./diagnostics.ts";
 import type {
   AgentMode,
   Attachment,
@@ -84,7 +85,10 @@ export type HostToIframeMsg =
       currentTaskId?: string | null;
       contextSnapshot?: ContextSnapshot | null;
       activeRun?: HostActiveRun | null;
+      hostLogs?: DiagnosticLogEntry[];
+      hostErrors?: DiagnosticLogEntry[];
     }
+  | { type: "host-log"; entry: DiagnosticLogEntry }
   | { type: "mcp-summary"; mcpSummary: McpServerStatus[] }
   | { type: "host-data-changed" }
   | { type: "host-day-change" }
@@ -105,6 +109,7 @@ export type HostToIframeEnvelope = HostToIframeMsg & {
 
 const HOST_TO_IFRAME_TYPES = [
   "host-state",
+  "host-log",
   "mcp-summary",
   "host-data-changed",
   "host-day-change",

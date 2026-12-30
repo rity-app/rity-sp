@@ -1,4 +1,5 @@
 // ==================== SHARED HTTP RETRY & SSE READER ====================
+import { logDiagnostic, sanitizeUrlForDiagnostics } from "../diagnostics.ts";
 
 function isRetryableStatus(status: number): boolean {
   return status === 408 || status === 429 || status >= 500;
@@ -69,6 +70,8 @@ export interface FetchWithRetryOptions {
   maxAttempts?: number;
   signal?: AbortSignal | null | undefined;
   fetchImpl?: typeof fetch;
+  /** Optional log source tag (defaults to "http:fetch"). */
+  logSource?: string;
   /**
    * Called on a non-OK HTTP response before retry/throw logic.
    * Return `"retry-now"` to retry immediately without consuming a retry attempt
@@ -87,43 +90,98 @@ export async function fetchWithRetry(
     maxAttempts = 3,
     signal = null,
     fetchImpl = fetch,
+    logSource = "http:fetch",
     onNonOk,
   }: FetchWithRetryOptions = {},
 ): Promise<Response> {
   let attempt = 0;
   let lastErr: unknown = null;
+  const safeUrl = sanitizeUrlForDiagnostics(url, url);
 
   while (attempt < maxAttempts) {
     if (signal?.aborted) {
       throw new DOMException("Execution aborted", "AbortError");
     }
 
+    const init = typeof getInit === "function" ? getInit() : getInit;
+    const method = (init.method || "GET").toUpperCase();
+    const startedAt = Date.now();
+
     try {
-      const init = typeof getInit === "function" ? getInit() : getInit;
       const resp = await fetchImpl(url, {
         ...init,
         ...(signal ? { signal } : {}),
       });
+      const durationMs = Date.now() - startedAt;
 
       if (resp.ok) {
+        logDiagnostic("debug", logSource, `${method} ${resp.status}`, {
+          method,
+          url: safeUrl,
+          status: resp.status,
+          attempt: attempt + 1,
+          durationMs,
+        });
         return resp;
       }
 
       const errMsg = await readErrorBody(resp);
+      const retryable = isRetryableStatus(resp.status);
+      const willRetry = retryable && attempt < maxAttempts - 1;
+      const delayMs = willRetry
+        ? (parseRetryAfterMs(resp) ?? 1000 * 2 ** attempt)
+        : null;
+
       if (onNonOk) {
         const action = await onNonOk(resp, errMsg);
         if (action === "retry-now") {
+          logDiagnostic(
+            "warn",
+            logSource,
+            `${method} ${resp.status} (retry-now)`,
+            {
+              method,
+              url: safeUrl,
+              status: resp.status,
+              attempt: attempt + 1,
+              durationMs,
+              error: errMsg,
+            },
+          );
           continue;
         }
       }
 
-      if (isRetryableStatus(resp.status) && attempt < maxAttempts - 1) {
-        const delayMs = parseRetryAfterMs(resp) ?? 1000 * 2 ** attempt;
+      if (willRetry && delayMs !== null) {
+        logDiagnostic(
+          "warn",
+          logSource,
+          `${method} ${resp.status} (retrying)`,
+          {
+            method,
+            url: safeUrl,
+            status: resp.status,
+            attempt: attempt + 1,
+            maxAttempts,
+            durationMs,
+            retryDelayMs: delayMs,
+            error: errMsg,
+          },
+        );
         await abortableDelay(delayMs, signal);
         attempt++;
         continue;
       }
 
+      logDiagnostic("error", logSource, `${method} ${resp.status}: ${errMsg}`, {
+        method,
+        url: safeUrl,
+        status: resp.status,
+        attempt: attempt + 1,
+        maxAttempts,
+        durationMs,
+        retryable,
+      });
       throw new HttpError(resp.status, errMsg);
     } catch (e) {
       if ((e instanceof Error && e.name === "AbortError") || signal?.aborted) {
@@ -133,8 +191,23 @@ export async function fetchWithRetry(
       if (e instanceof HttpError && !e.retryable) {
         throw e;
       }
+      const durationMs = Date.now() - startedAt;
       lastErr = e;
-      if (attempt >= maxAttempts - 1) break;
+      const isFinal = attempt >= maxAttempts - 1;
+      logDiagnostic(
+        isFinal ? "error" : "warn",
+        logSource,
+        `${method} network error${isFinal ? "" : " (retrying)"}`,
+        {
+          method,
+          url: safeUrl,
+          attempt: attempt + 1,
+          maxAttempts,
+          durationMs,
+          error: e instanceof Error ? e.message : String(e),
+        },
+      );
+      if (isFinal) break;
       await abortableDelay(1000 * 2 ** attempt, signal);
       attempt++;
     }

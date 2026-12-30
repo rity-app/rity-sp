@@ -14,6 +14,15 @@ import {
 import { inferProvider, PROVIDERS } from "./config.ts";
 import { refreshDayContext } from "./date.ts";
 import {
+  fingerprintSecret,
+  getDiagnosticErrors,
+  getDiagnosticLogs,
+  logDiagnostic,
+  recordDiagnosticError,
+  setDiagnosticLogSink,
+  setDiagnosticOrigin,
+} from "./diagnostics.ts";
+import {
   createSpHostAdapter,
   type HostAdapter,
   type SpExtendedPluginAPI,
@@ -201,9 +210,23 @@ async function handleRunTurn(msg: RunTurnPayload): Promise<void> {
   const hostProvider = inferProvider(hostConfig);
   const needsKey = PROVIDERS[hostProvider]?.requiresApiKey !== false;
   if (!hostConfig?.model || (needsKey && !hostConfig.apiKey)) {
+    logDiagnostic("warn", "host:runTurn", "Config required", {
+      convId: msg.convId,
+      provider: hostProvider,
+      hasModel: Boolean(hostConfig?.model),
+      keyInfo: fingerprintSecret(hostConfig?.apiKey),
+    });
     postToIframe({ type: "config-required", convId: msg.convId });
     return;
   }
+
+  logDiagnostic("info", "host:runTurn", "Starting turn", {
+    convId: msg.convId,
+    provider: hostProvider,
+    model: hostConfig.model || "",
+    mode: msg.currentMode || "build",
+    keyInfo: fingerprintSecret(hostConfig.apiKey),
+  });
 
   const conversations = msg.conversations || (await loadConversations(host));
   if (!conversations) return;
@@ -270,11 +293,20 @@ async function handleRunTurn(msg: RunTurnPayload): Promise<void> {
           outcome.status = "aborted";
         } else if (ev.type === "error") {
           outcome.status = "error";
+          recordDiagnosticError("host:runTurn", ev.message || "Unknown error", {
+            convId: msg.convId,
+          });
         }
         postToIframe(ev as HostToIframeMsg);
       },
     });
   } finally {
+    logDiagnostic(
+      outcome.status === "error" ? "error" : "info",
+      "host:runTurn",
+      `Turn finished (${outcome.status})`,
+      { convId: msg.convId, outcome: outcome.status },
+    );
     const finishedConvId = activeRun?.convId;
     const hadIframe = Boolean(getActiveIframeSource());
     activeRun = null;
@@ -428,12 +460,17 @@ function setupMessageBridge(): void {
 
     switch (data.type) {
       case "handshake": {
+        logDiagnostic("debug", "host:bridge", "Handshake received", {
+          hasActiveRun: Boolean(activeRun),
+        });
         postToIframe({
           type: "host-state",
           mcpSummary: getMcpStatusSummary(),
           workingMemory: hostMemory,
           currentTaskId: hostCurrentTaskId,
           contextSnapshot: null,
+          hostLogs: getDiagnosticLogs(),
+          hostErrors: getDiagnosticErrors(),
           activeRun: activeRun
             ? {
                 kind: activeRun.kind,
@@ -508,6 +545,17 @@ function setupMessageBridge(): void {
 
 export function registerHostFeatures(): void {
   if (typeof PluginAPI === "undefined") return;
+
+  setDiagnosticOrigin("host");
+  setDiagnosticLogSink((entry) => {
+    postToIframe({ type: "host-log", entry });
+  });
+  logDiagnostic("info", "host:register", "Host features registered", {
+    hasGetSecret: typeof PluginAPI.getSecret === "function",
+    hasSetSecret: typeof PluginAPI.setSecret === "function",
+    hasDeleteSecret: typeof PluginAPI.deleteSecret === "function",
+    hasListSyncedDataKeys: typeof PluginAPI.listSyncedDataKeys === "function",
+  });
 
   setMemoryAccessor({
     get: async () => hostMemory,

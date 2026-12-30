@@ -1,0 +1,232 @@
+// @vitest-environment jsdom
+import assert from "node:assert";
+import { beforeEach, test } from "vite-plus/test";
+import {
+  clearDiagnosticErrors,
+  fingerprintSecret,
+  generateDiagnosticDump,
+  getDiagnosticErrors,
+  getDiagnosticLogs,
+  getDiagnosticLogSummary,
+  ingestHostDiagnosticLogs,
+  installGlobalErrorCapture,
+  logDiagnostic,
+  recordDiagnosticError,
+  redactSensitiveText,
+  sanitizeUrlForDiagnostics,
+  setDiagnosticLogSink,
+  setDiagnosticOrigin,
+} from "../src/diagnostics.ts";
+import { formatConversationTraceJson } from "../src/markdown.ts";
+import { fetchWithRetry } from "../src/providers/http.ts";
+
+beforeEach(() => {
+  clearDiagnosticErrors();
+  setDiagnosticOrigin("iframe");
+  setDiagnosticLogSink(null);
+});
+
+test("fingerprintSecret returns safe metadata without exposing raw secrets", () => {
+  const empty = fingerprintSecret("");
+  assert.strictEqual(empty.present, false);
+  assert.strictEqual(empty.length, 0);
+  assert.strictEqual(empty.fp, null);
+  assert.strictEqual(empty.last4, null);
+  assert.strictEqual(empty.hasEdgeWhitespace, false);
+
+  const wsOnly = fingerprintSecret("   ");
+  assert.strictEqual(wsOnly.present, false);
+  assert.strictEqual(wsOnly.hasEdgeWhitespace, true);
+
+  const short = fingerprintSecret("sk-abc123");
+  assert.strictEqual(short.present, true);
+  assert.strictEqual(short.prefix, "sk-");
+  assert.strictEqual(short.last4, null);
+  assert.ok(short.fp && /^[0-9a-f]{8}$/.test(short.fp));
+
+  const rawLong = "sk-or-v1-abcdefghijklmnopqrstuvwxyz9876";
+  const longFp = fingerprintSecret(` ${rawLong}\n`, "secret-store");
+  assert.strictEqual(longFp.present, true);
+  assert.strictEqual(longFp.prefix, "sk-or-v1-");
+  assert.strictEqual(longFp.last4, "9876");
+  assert.strictEqual(longFp.hasEdgeWhitespace, true);
+  assert.strictEqual(longFp.source, "secret-store");
+  assert.strictEqual(longFp.fp, fingerprintSecret(rawLong).fp);
+  assert.strictEqual(JSON.stringify(longFp).includes(rawLong), false);
+});
+
+test("redactSensitiveText and logDiagnostic redact tokens, headers, and query params", () => {
+  const raw =
+    "Fail Bearer tok_abc123 x-goog-api-key: AIzaSySecretKey123456 https://example.com/v1?api_key=mykey&ok=1";
+  const redacted = redactSensitiveText(raw);
+  assert.strictEqual(redacted.includes("tok_abc123"), false);
+  assert.strictEqual(redacted.includes("AIzaSySecretKey123456"), false);
+  assert.strictEqual(redacted.includes("mykey"), false);
+  assert.ok(redacted.includes("Bearer [REDACTED]"));
+  assert.ok(redacted.includes("api_key=[REDACTED]"));
+
+  const fp = fingerprintSecret("sk-or-v1-supersecretvalue12345");
+  logDiagnostic("error", "test:redact", "boom", {
+    apiKey: "sk-or-v1-supersecretvalue12345",
+    authorization: "Bearer secret-jwt",
+    nested: { token: "raw-token-value", ok: true },
+    keyInfo: fp,
+  });
+
+  const logs = getDiagnosticLogs();
+  const serialized = JSON.stringify(logs);
+  assert.strictEqual(
+    serialized.includes("sk-or-v1-supersecretvalue12345"),
+    false,
+  );
+  assert.strictEqual(serialized.includes("secret-jwt"), false);
+  assert.strictEqual(serialized.includes("raw-token-value"), false);
+  assert.strictEqual(logs[0]?.data?.apiKey, "[REDACTED]");
+  assert.strictEqual(logs[0]?.data?.authorization, "[REDACTED]");
+  assert.deepStrictEqual(logs[0]?.data?.keyInfo, fp);
+});
+
+test("dedicated error buffer retains errors even when log buffer rotates past 200 entries", () => {
+  recordDiagnosticError("storage:setSecret", "Keychain locked");
+  for (let i = 0; i < 250; i++) {
+    logDiagnostic("debug", "noise", `event ${i}`);
+  }
+  const logs = getDiagnosticLogs();
+  const errors = getDiagnosticErrors();
+  const summary = getDiagnosticLogSummary();
+
+  assert.strictEqual(logs.length, 200);
+  assert.strictEqual(errors.length, 1);
+  assert.strictEqual(errors[0]?.source, "storage:setSecret");
+  assert.strictEqual(summary.total, 200);
+  assert.strictEqual(summary.errorCount, 1);
+});
+
+test("host log sink and ingestHostDiagnosticLogs preserve origin and deduplicate", () => {
+  const captured: ReturnType<typeof logDiagnostic>[] = [];
+  setDiagnosticOrigin("host");
+  setDiagnosticLogSink((entry) => captured.push(entry));
+
+  logDiagnostic("info", "host:loadConfig", "Loaded config", {
+    hasKey: true,
+    apiKey: "sk-should-be-redacted-12345",
+  });
+  assert.strictEqual(captured.length, 1);
+  assert.strictEqual(captured[0]?.origin, "host");
+
+  clearDiagnosticErrors();
+  setDiagnosticOrigin("iframe");
+  ingestHostDiagnosticLogs(captured);
+  ingestHostDiagnosticLogs(captured);
+
+  const logs = getDiagnosticLogs();
+  assert.strictEqual(logs.length, 1);
+  assert.strictEqual(logs[0]?.origin, "host");
+  assert.strictEqual(logs[0]?.data?.apiKey, "[REDACTED]");
+  assert.strictEqual(getDiagnosticLogSummary().byOrigin.host, 1);
+});
+
+test("fetchWithRetry logs non-OK HTTP responses with sanitized URL", async () => {
+  await assert.rejects(
+    () =>
+      fetchWithRetry(
+        "https://openrouter.ai/api/v1/chat/completions?key=secret-query",
+        { method: "POST" },
+        {
+          maxAttempts: 1,
+          logSource: "api:openrouter",
+          fetchImpl: async () =>
+            new Response(
+              JSON.stringify({ error: { message: "User not found." } }),
+              { status: 401, headers: { "content-type": "application/json" } },
+            ),
+        },
+      ),
+    /API 401: User not found\./,
+  );
+
+  const errors = getDiagnosticErrors();
+  assert.strictEqual(errors.length, 1);
+  assert.strictEqual(errors[0]?.source, "api:openrouter");
+  assert.ok(errors[0]?.message.includes("POST 401: User not found."));
+  assert.strictEqual(errors[0]?.data?.status, 401);
+  assert.strictEqual(
+    errors[0]?.data?.url,
+    "https://openrouter.ai/api/v1/chat/completions",
+  );
+  assert.strictEqual(JSON.stringify(errors).includes("secret-query"), false);
+});
+
+test("generateDiagnosticDump v2 and formatConversationTraceJson include diagnostics", () => {
+  recordDiagnosticError("api", "API 401: User not found.");
+  const dump = generateDiagnosticDump({
+    config: {
+      provider: "openrouter",
+      apiKey: "sk-or-v1-secretkeyvalue9999",
+      model: "openai/gpt-4o",
+    },
+    capabilities: {
+      hasRawPluginApi: true,
+      hasGetSecret: true,
+      hasSetSecret: true,
+      hasDeleteSecret: true,
+      hasListSyncedDataKeys: true,
+      hasDownloadFile: true,
+      hasHttpFetch: true,
+    },
+    errorBanner: "API 401: User not found.",
+  });
+
+  assert.strictEqual(dump.schemaVersion, 2);
+  assert.strictEqual(dump.apiKeyStatus.present, true);
+  assert.strictEqual(dump.apiKeyStatus.last4, "9999");
+  assert.strictEqual(dump.capabilities?.hasGetSecret, true);
+  assert.strictEqual(dump.runtime.errorBanner, "API 401: User not found.");
+  assert.strictEqual(dump.logSummary.errorCount, 1);
+  assert.strictEqual(dump.recentErrors.length, 1);
+  assert.strictEqual(dump.recentLogs.length, 1);
+
+  const trace = JSON.parse(
+    formatConversationTraceJson(
+      { id: "c1", title: "T", updatedAt: 1, messages: [] },
+      { provider: "openrouter", model: "openai/gpt-4o", diagnostics: dump },
+    ),
+  ) as Record<string, unknown>;
+  assert.ok(trace.diagnostics);
+  assert.strictEqual(
+    (trace.diagnostics as { schemaVersion?: number }).schemaVersion,
+    2,
+  );
+  assert.strictEqual(
+    sanitizeUrlForDiagnostics("https://example.com/a?token=123"),
+    "https://example.com/a",
+  );
+});
+
+test("installGlobalErrorCapture captures window error and unhandledrejection", () => {
+  const cleanup = installGlobalErrorCapture("iframe");
+  try {
+    window.dispatchEvent(
+      new ErrorEvent("error", {
+        message: "Uncaught boom",
+        filename: "https://app.local/main.js",
+        lineno: 12,
+        colno: 4,
+      }),
+    );
+    const rejEvent = new Event("unhandledrejection") as PromiseRejectionEvent;
+    Object.defineProperty(rejEvent, "reason", {
+      value: new Error("Unhandled promise failure"),
+    });
+    window.dispatchEvent(rejEvent);
+
+    const errors = getDiagnosticErrors();
+    assert.strictEqual(errors.length, 2);
+    assert.strictEqual(errors[0]?.source, "iframe:uncaught:main.js");
+    assert.strictEqual(errors[0]?.message, "Uncaught boom");
+    assert.strictEqual(errors[1]?.source, "iframe:unhandledrejection");
+    assert.strictEqual(errors[1]?.message, "Unhandled promise failure");
+  } finally {
+    cleanup();
+  }
+});

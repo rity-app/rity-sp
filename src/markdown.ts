@@ -338,6 +338,7 @@ export interface TraceExportMeta {
   mode?: string;
   provider?: string;
   model?: string;
+  diagnostics?: unknown;
 }
 
 export function formatConversationTraceJson(
@@ -406,6 +407,9 @@ export function formatConversationTraceJson(
       ...(meta?.provider ? { provider: meta.provider } : {}),
       ...(meta?.model ? { model: meta.model } : {}),
       tokenStats: conv.tokenStats || null,
+      ...(meta?.diagnostics !== undefined
+        ? { diagnostics: meta.diagnostics }
+        : {}),
       messages: cleanMessages,
     },
     null,

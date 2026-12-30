@@ -9,50 +9,386 @@ import type {
 } from "./types.ts";
 import { VERSION } from "./version.ts";
 
-interface DiagnosticErrorEntry {
+export type LogLevel = "debug" | "info" | "warn" | "error";
+
+export type LogOrigin = "iframe" | "host";
+
+export interface DiagnosticLogEntry {
+  id: number;
   ts: string;
+  level: LogLevel;
+  origin: LogOrigin;
   source: string;
   message: string;
+  data?: Record<string, unknown>;
 }
 
-const recentDiagnosticErrors: DiagnosticErrorEntry[] = [];
+export interface SecretFingerprint {
+  present: boolean;
+  length: number;
+  prefix: string | null;
+  last4: string | null;
+  fp: string | null;
+  hasEdgeWhitespace: boolean;
+  source?: string;
+}
 
-export function recordDiagnosticError(source: string, message: unknown): void {
-  const rawMsg =
-    message instanceof Error
-      ? message.message
-      : typeof message === "string"
-        ? message
-        : typeof message === "number" || typeof message === "boolean"
-          ? String(message)
-          : "";
-  const safe = (rawMsg || "Unknown error")
-    .replace(/Bearer\s+\S+/gi, "Bearer [REDACTED]")
-    .replace(/\b(sk-[a-zA-Z0-9_-]{8,}|AIza[0-9A-Za-z_-]{10,})\b/g, "[REDACTED]")
-    .slice(0, 240);
-  recentDiagnosticErrors.push({
-    ts: new Date().toISOString(),
-    source,
-    message: safe,
-  });
-  if (recentDiagnosticErrors.length > 10) {
-    recentDiagnosticErrors.shift();
+interface DiagnosticCapabilities {
+  hasRawPluginApi: boolean;
+  hasGetSecret: boolean;
+  hasSetSecret: boolean;
+  hasDeleteSecret: boolean;
+  hasListSyncedDataKeys: boolean;
+  hasDownloadFile: boolean;
+  hasHttpFetch: boolean;
+}
+
+export interface DiagnosticLogSummary {
+  total: number;
+  errorCount: number;
+  byLevel: Record<LogLevel, number>;
+  byOrigin: Record<LogOrigin, number>;
+}
+
+const MAX_LOG_ENTRIES = 200;
+const MAX_ERROR_ENTRIES = 25;
+const MAX_MSG_LEN = 320;
+const MAX_DATA_DEPTH = 4;
+const MAX_DATA_KEYS = 30;
+const MAX_DATA_ARRAY = 20;
+
+const SENSITIVE_KEY_RE =
+  /^(api[-_]?key|authorization|bearer|token|secret|password|cookie|x-goog-api-key|mcpauthtokens)$/i;
+
+let currentOrigin: LogOrigin = "iframe";
+let nextLogId = 1;
+let logSink: ((entry: DiagnosticLogEntry) => void) | null = null;
+let globalCaptureCleanup: (() => void) | null = null;
+
+const logBuffer: DiagnosticLogEntry[] = [];
+const errorBuffer: DiagnosticLogEntry[] = [];
+const ingestedHostKeys = new Set<string>();
+
+function fnv1aHex(input: string): string {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < input.length; i++) {
+    hash ^= input.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
   }
+  return (hash >>> 0).toString(16).padStart(8, "0");
+}
+
+function classifySecretPrefix(trimmed: string): string | null {
+  if (!trimmed) return null;
+  if (trimmed.startsWith("sk-or-v1-")) return "sk-or-v1-";
+  if (trimmed.startsWith("sk-or-")) return "sk-or-";
+  if (trimmed.startsWith("sk-")) return "sk-";
+  if (trimmed.startsWith("AIza")) return "AIza";
+  return "other";
+}
+
+export function fingerprintSecret(
+  raw: string | null | undefined,
+  source?: string,
+): SecretFingerprint {
+  const str = typeof raw === "string" ? raw : "";
+  const trimmed = str.trim();
+  if (!trimmed) {
+    return {
+      present: false,
+      length: str.length,
+      prefix: null,
+      last4: null,
+      fp: null,
+      hasEdgeWhitespace: str.length > 0,
+      ...(source ? { source } : {}),
+    };
+  }
+  return {
+    present: true,
+    length: str.length,
+    prefix: classifySecretPrefix(trimmed),
+    last4: trimmed.length >= 12 ? trimmed.slice(-4) : null,
+    fp: fnv1aHex(trimmed),
+    hasEdgeWhitespace: str !== trimmed,
+    ...(source ? { source } : {}),
+  };
+}
+
+export function redactSensitiveText(
+  input: unknown,
+  maxLen = MAX_MSG_LEN,
+): string {
+  const rawMsg =
+    input instanceof Error
+      ? input.message
+      : typeof input === "string"
+        ? input
+        : typeof input === "number" || typeof input === "boolean"
+          ? String(input)
+          : "";
+  const redacted = (rawMsg || "")
+    .replace(/Bearer\s+\S+/gi, "Bearer [REDACTED]")
+    .replace(
+      /(x-goog-api-key|authorization)(["']?\s*[:=]\s*["']?)[^\s"',}]+/gi,
+      "$1$2[REDACTED]",
+    )
+    .replace(
+      /\b(sk-or-v1-[a-zA-Z0-9_-]{8,}|sk-or-[a-zA-Z0-9_-]{8,}|sk-[a-zA-Z0-9_-]{8,}|AIza[0-9A-Za-z_-]{10,})\b/g,
+      "[REDACTED]",
+    )
+    .replace(
+      /([?&](?:key|token|api[_-]?key|secret)=)[^&\s]+/gi,
+      "$1[REDACTED]",
+    );
+  return redacted.length > maxLen ? `${redacted.slice(0, maxLen)}…` : redacted;
+}
+
+export function sanitizeUrlForDiagnostics(
+  rawUrl: string | null | undefined,
+  fallback = DEFAULT_BASE_URL,
+): string {
+  const candidate = String(rawUrl || fallback);
+  try {
+    const u = new URL(candidate);
+    return `${u.origin}${u.pathname}`;
+  } catch {
+    return candidate.split("?")[0] ?? "";
+  }
+}
+
+function isSafeFingerprintObject(val: unknown): boolean {
+  if (!val || typeof val !== "object" || Array.isArray(val)) return false;
+  const rec = val as Record<string, unknown>;
+  return (
+    typeof rec.present === "boolean" &&
+    typeof rec.length === "number" &&
+    "fp" in rec
+  );
+}
+
+function redactValue(value: unknown, depth: number): unknown {
+  if (
+    value === null ||
+    value === undefined ||
+    typeof value === "boolean" ||
+    typeof value === "number"
+  ) {
+    return value;
+  }
+  if (typeof value === "string") {
+    return redactSensitiveText(value, MAX_MSG_LEN);
+  }
+  if (value instanceof Error) {
+    return {
+      name: value.name,
+      message: redactSensitiveText(value.message, MAX_MSG_LEN),
+    };
+  }
+  if (depth >= MAX_DATA_DEPTH) {
+    return "[Truncated]";
+  }
+  if (Array.isArray(value)) {
+    return value
+      .slice(0, MAX_DATA_ARRAY)
+      .map((item) => redactValue(item, depth + 1));
+  }
+  if (typeof value === "object") {
+    const out: Record<string, unknown> = {};
+    const entries = Object.entries(value as Record<string, unknown>).slice(
+      0,
+      MAX_DATA_KEYS,
+    );
+    for (const [k, v] of entries) {
+      if (SENSITIVE_KEY_RE.test(k) && !isSafeFingerprintObject(v)) {
+        out[k] = "[REDACTED]";
+      } else {
+        out[k] = redactValue(v, depth + 1);
+      }
+    }
+    return out;
+  }
+  if (typeof value === "bigint" || typeof value === "symbol") {
+    return value.toString();
+  }
+  if (typeof value === "function") {
+    return "[Function]";
+  }
+  return "[Unknown]";
+}
+
+function redactData(
+  data: Record<string, unknown> | undefined,
+): Record<string, unknown> | undefined {
+  if (!data || typeof data !== "object") return undefined;
+  return redactValue(data, 0) as Record<string, unknown>;
+}
+
+function pushBounded<T>(arr: T[], item: T, max: number): void {
+  arr.push(item);
+  if (arr.length > max) {
+    arr.splice(0, arr.length - max);
+  }
+}
+
+export function setDiagnosticOrigin(origin: LogOrigin): void {
+  currentOrigin = origin;
+}
+
+export function setDiagnosticLogSink(
+  sink: ((entry: DiagnosticLogEntry) => void) | null,
+): void {
+  logSink = sink;
+}
+
+export function logDiagnostic(
+  level: LogLevel,
+  source: string,
+  message: unknown,
+  data?: Record<string, unknown>,
+): DiagnosticLogEntry {
+  const safeMsg =
+    redactSensitiveText(message, MAX_MSG_LEN) ||
+    (level === "error" ? "Unknown error" : "");
+  const safeData = redactData(data);
+  const entry: DiagnosticLogEntry = {
+    id: nextLogId++,
+    ts: new Date().toISOString(),
+    level,
+    origin: currentOrigin,
+    source: source || "app",
+    message: safeMsg,
+    ...(safeData ? { data: safeData } : {}),
+  };
+  pushBounded(logBuffer, entry, MAX_LOG_ENTRIES);
+  if (level === "error") {
+    pushBounded(errorBuffer, entry, MAX_ERROR_ENTRIES);
+  }
+  if (logSink) {
+    try {
+      logSink(entry);
+    } catch {
+      /* never let a sink break execution */
+    }
+  }
+  return entry;
+}
+
+export function recordDiagnosticError(
+  source: string,
+  message: unknown,
+  data?: Record<string, unknown>,
+): void {
+  logDiagnostic("error", source, message, data);
+}
+
+function entryDedupeKey(entry: DiagnosticLogEntry): string {
+  return `${entry.origin}|${entry.id}|${entry.ts}|${entry.source}`;
+}
+
+export function ingestHostDiagnosticLogs(
+  entries: DiagnosticLogEntry[] | null | undefined,
+): void {
+  if (!Array.isArray(entries) || entries.length === 0) return;
+  for (const raw of entries) {
+    if (!raw || typeof raw !== "object") continue;
+    const key = entryDedupeKey(raw);
+    if (ingestedHostKeys.has(key)) continue;
+    ingestedHostKeys.add(key);
+    if (ingestedHostKeys.size > MAX_LOG_ENTRIES * 4) {
+      const first = ingestedHostKeys.values().next().value;
+      if (first !== undefined) ingestedHostKeys.delete(first);
+    }
+    const safeData = redactData(raw.data);
+    const entry: DiagnosticLogEntry = {
+      id: typeof raw.id === "number" ? raw.id : nextLogId++,
+      ts: typeof raw.ts === "string" ? raw.ts : new Date().toISOString(),
+      level:
+        raw.level === "debug" ||
+        raw.level === "info" ||
+        raw.level === "warn" ||
+        raw.level === "error"
+          ? raw.level
+          : "info",
+      origin: "host",
+      source: typeof raw.source === "string" ? raw.source : "host",
+      message: redactSensitiveText(raw.message, MAX_MSG_LEN),
+      ...(safeData ? { data: safeData } : {}),
+    };
+    pushBounded(logBuffer, entry, MAX_LOG_ENTRIES);
+    if (entry.level === "error") {
+      pushBounded(errorBuffer, entry, MAX_ERROR_ENTRIES);
+    }
+  }
+}
+
+export function getDiagnosticLogs(): DiagnosticLogEntry[] {
+  return logBuffer.slice().sort((a, b) => a.ts.localeCompare(b.ts));
+}
+
+export function getDiagnosticErrors(): DiagnosticLogEntry[] {
+  return errorBuffer.slice().sort((a, b) => a.ts.localeCompare(b.ts));
+}
+
+export function getDiagnosticLogSummary(): DiagnosticLogSummary {
+  const byLevel: Record<LogLevel, number> = {
+    debug: 0,
+    info: 0,
+    warn: 0,
+    error: 0,
+  };
+  const byOrigin: Record<LogOrigin, number> = {
+    iframe: 0,
+    host: 0,
+  };
+  for (const e of logBuffer) {
+    byLevel[e.level] += 1;
+    byOrigin[e.origin] += 1;
+  }
+  return {
+    total: logBuffer.length,
+    errorCount: errorBuffer.length,
+    byLevel,
+    byOrigin,
+  };
 }
 
 export function clearDiagnosticErrors(): void {
-  recentDiagnosticErrors.length = 0;
+  logBuffer.length = 0;
+  errorBuffer.length = 0;
+  ingestedHostKeys.clear();
 }
 
-function sanitizeBaseUrlForDiagnostics(
-  rawUrl: string | null | undefined,
-): string {
-  try {
-    const u = new URL(rawUrl || DEFAULT_BASE_URL);
-    return `${u.origin}${u.pathname}`;
-  } catch {
-    return String(rawUrl || DEFAULT_BASE_URL).split("?")[0] ?? "";
-  }
+export function installGlobalErrorCapture(origin: LogOrigin): () => void {
+  if (globalCaptureCleanup) return globalCaptureCleanup;
+  if (typeof window === "undefined") return () => {};
+
+  const onError = (event: ErrorEvent) => {
+    const src = event.filename
+      ? `${origin}:uncaught:${event.filename.split("/").pop() || "script"}`
+      : `${origin}:uncaught`;
+    logDiagnostic("error", src, event.error ?? event.message, {
+      lineno: event.lineno || undefined,
+      colno: event.colno || undefined,
+    });
+  };
+
+  const onUnhandledRejection = (event: PromiseRejectionEvent) => {
+    logDiagnostic("error", `${origin}:unhandledrejection`, event.reason);
+  };
+
+  window.addEventListener("error", onError);
+  window.addEventListener("unhandledrejection", onUnhandledRejection);
+
+  const cleanup = () => {
+    window.removeEventListener("error", onError);
+    window.removeEventListener("unhandledrejection", onUnhandledRejection);
+    if (globalCaptureCleanup === cleanup) {
+      globalCaptureCleanup = null;
+    }
+  };
+  globalCaptureCleanup = cleanup;
+  return cleanup;
 }
 
 export interface DiagnosticDumpParams {
@@ -75,6 +411,8 @@ export interface DiagnosticDumpParams {
     theme?: string | null;
   } | null;
   userAgent?: string;
+  capabilities?: DiagnosticCapabilities | null;
+  errorBanner?: string | null;
 }
 
 export function generateDiagnosticDump({
@@ -93,6 +431,8 @@ export function generateDiagnosticDump({
   mcpStatus = [],
   hostCfg = null,
   userAgent = "",
+  capabilities = null,
+  errorBanner = null,
 }: DiagnosticDumpParams) {
   const provider = inferProvider(config);
   const recentTurnMetrics = (messages || [])
@@ -131,7 +471,11 @@ export function generateDiagnosticDump({
       ? +(totalRecentCached / totalRecentPrompt).toFixed(3)
       : null;
 
+  const recentLogs = getDiagnosticLogs();
+  const recentErrors = getDiagnosticErrors();
+
   return {
+    schemaVersion: 2,
     timestamp: new Date().toISOString(),
     pluginVersion: VERSION,
     hostEnv: hostCfg
@@ -145,7 +489,15 @@ export function generateDiagnosticDump({
     mode: currentMode,
     provider,
     model: config?.model || "",
-    baseUrl: sanitizeBaseUrlForDiagnostics(config?.baseUrl),
+    baseUrl: sanitizeUrlForDiagnostics(config?.baseUrl),
+    apiKeyStatus: fingerprintSecret(config?.apiKey),
+    capabilities,
+    runtime: {
+      online: typeof navigator !== "undefined" ? navigator.onLine : null,
+      visibilityState:
+        typeof document !== "undefined" ? document.visibilityState : null,
+      errorBanner: errorBanner ? redactSensitiveText(errorBanner, 240) : null,
+    },
     settings: {
       reasoningEffort: config?.reasoningEffort || "",
       reasoningBudget: config?.reasoningBudget ?? null,
@@ -183,6 +535,8 @@ export function generateDiagnosticDump({
     },
     recentCacheHitRate,
     recentTurnMetrics,
-    recentErrors: recentDiagnosticErrors.slice(),
+    logSummary: getDiagnosticLogSummary(),
+    recentErrors,
+    recentLogs,
   };
 }

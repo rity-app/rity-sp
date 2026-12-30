@@ -8,7 +8,11 @@ import {
   PENDING_ACTION_KEY,
   PENDING_ACTION_SYNC_KEY,
 } from "./config.ts";
-import { recordDiagnosticError } from "./diagnostics.ts";
+import {
+  fingerprintSecret,
+  logDiagnostic,
+  recordDiagnosticError,
+} from "./diagnostics.ts";
 import {
   loadMcpAuthTokens,
   loadProviderApiKey,
@@ -212,6 +216,20 @@ export async function loadConfig(
     const mcpStdioServers = loadLocalMcpStdioServers();
 
     applyConversationSyncSetting(cfg);
+    logDiagnostic(
+      cfg || apiKey || mcpStdioServers.length > 0 ? "info" : "debug",
+      "storage:loadConfig",
+      "Loaded config",
+      {
+        provider,
+        model: cfg?.model || "",
+        keyedSync: keyed,
+        hadConfig: Boolean(cfg),
+        keyInfo: fingerprintSecret(apiKey),
+        mcpTokenCount: Object.keys(mcpAuthTokens).length,
+        mcpStdioCount: mcpStdioServers.length,
+      },
+    );
     if (cfg || apiKey || mcpStdioServers.length > 0) {
       return {
         ...cfg,
@@ -222,6 +240,7 @@ export async function loadConfig(
       };
     }
   } catch (e) {
+    recordDiagnosticError("storage:loadConfig", e);
     console.error("[AI] loadConfig error:", e);
   }
   return null;
@@ -266,6 +285,12 @@ export async function saveConfig(
           recordDiagnosticError("storage:config-backup", e);
         }
       }
+      logDiagnostic("info", "storage:saveConfig", "Saved config", {
+        provider,
+        model: cfg.model || "",
+        keyInfo: fingerprintSecret(apiKey),
+        syncConversations: cfg.syncConversations !== false,
+      });
     } catch (e) {
       recordDiagnosticError("storage:saveConfig", e);
       console.error("[AI] saveConfig error:", e);

@@ -25,7 +25,11 @@ import {
   switchConversationInStore,
 } from "./conversations.ts";
 import { setDayContext } from "./date.ts";
-import { recordDiagnosticError } from "./diagnostics.ts";
+import {
+  ingestHostDiagnosticLogs,
+  installGlobalErrorCapture,
+  recordDiagnosticError,
+} from "./diagnostics.ts";
 import {
   createSpHostAdapter,
   getActiveHost,
@@ -1223,6 +1227,12 @@ function setupHostMessageListener(): void {
     if (data.type === "host-state") {
       ui.hostAvailable = true;
       ui.hostMcpSummary = data.mcpSummary || [];
+      if (Array.isArray(data.hostLogs)) {
+        ingestHostDiagnosticLogs(data.hostLogs);
+      }
+      if (Array.isArray(data.hostErrors)) {
+        ingestHostDiagnosticLogs(data.hostErrors);
+      }
       if (handshakeResolve) {
         const resolve = handshakeResolve;
         handshakeResolve = null;
@@ -1230,6 +1240,10 @@ function setupHostMessageListener(): void {
       } else if (!ui.isProcessing && data.activeRun?.status === "running") {
         attachToActiveRun(data.activeRun);
       }
+      return;
+    }
+    if (data.type === "host-log") {
+      ingestHostDiagnosticLogs([data.entry]);
       return;
     }
     if (data.type === "host-data-changed") {
@@ -1298,6 +1312,7 @@ function syncThemeAttribute(): void {
 }
 
 async function init(): Promise<void> {
+  installGlobalErrorCapture("iframe");
   syncThemeAttribute();
   if (
     typeof MutationObserver !== "undefined" &&

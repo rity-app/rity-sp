@@ -1,5 +1,9 @@
 import { getProviderSecretKey, SECRET_API_KEY } from "../config.ts";
-import { recordDiagnosticError } from "../diagnostics.ts";
+import {
+  fingerprintSecret,
+  logDiagnostic,
+  recordDiagnosticError,
+} from "../diagnostics.ts";
 import type { ProviderId } from "../types.ts";
 import type { StoragePluginAPI } from "./shared.ts";
 
@@ -15,14 +19,24 @@ export async function loadProviderApiKey(
   const localKey = `ai-assistant-api-key:${provider}`;
   let apiKey: string | null = null;
   let secretStoreFailedOrMissing = true;
+  let keySource:
+    | "secret-store"
+    | "localStorage"
+    | "legacy-secret-store"
+    | "legacy-localStorage"
+    | "none" = "none";
+  const hasGetSecret = Boolean(
+    pluginAPI && typeof pluginAPI.getSecret === "function",
+  );
 
-  if (pluginAPI && typeof pluginAPI.getSecret === "function") {
+  if (hasGetSecret && pluginAPI?.getSecret) {
     secretStoreFailedOrMissing = false;
     try {
       apiKey = await pluginAPI.getSecret(secretKey);
+      if (apiKey) keySource = "secret-store";
     } catch (e) {
       secretStoreFailedOrMissing = true;
-      recordDiagnosticError("storage:getSecret", e);
+      recordDiagnosticError("storage:getSecret", e, { provider, secretKey });
     }
   }
 
@@ -34,12 +48,19 @@ export async function loadProviderApiKey(
         recordDiagnosticError("storage:removeLocalApiKey", e);
       }
     }
+    logDiagnostic("debug", "storage:loadApiKey", "Loaded provider API key", {
+      provider,
+      hasGetSecret,
+      source: keySource,
+      keyInfo: fingerprintSecret(apiKey, keySource),
+    });
     return apiKey;
   }
 
   if (secretStoreFailedOrMissing && typeof localStorage !== "undefined") {
     try {
       apiKey = localStorage.getItem(localKey);
+      if (apiKey) keySource = "localStorage";
     } catch (e) {
       recordDiagnosticError("storage:localApiKey", e);
     }
@@ -47,10 +68,11 @@ export async function loadProviderApiKey(
 
   if (!apiKey && allowLegacyFallback) {
     let legacySecretStoreFailedOrMissing = true;
-    if (pluginAPI && typeof pluginAPI.getSecret === "function") {
+    if (hasGetSecret && pluginAPI?.getSecret) {
       legacySecretStoreFailedOrMissing = false;
       try {
         apiKey = await pluginAPI.getSecret(SECRET_API_KEY);
+        if (apiKey) keySource = "legacy-secret-store";
       } catch (e) {
         legacySecretStoreFailedOrMissing = true;
         recordDiagnosticError("storage:getLegacySecret", e);
@@ -63,6 +85,7 @@ export async function loadProviderApiKey(
     ) {
       try {
         apiKey = localStorage.getItem("ai-assistant-api-key");
+        if (apiKey) keySource = "legacy-localStorage";
       } catch (e) {
         recordDiagnosticError("storage:localLegacyApiKey", e);
       }
@@ -72,6 +95,18 @@ export async function loadProviderApiKey(
     }
   }
 
+  logDiagnostic(
+    apiKey ? "info" : "debug",
+    "storage:loadApiKey",
+    apiKey ? "Loaded provider API key" : "No provider API key found",
+    {
+      provider,
+      hasGetSecret,
+      secretStoreFailedOrMissing,
+      source: keySource,
+      keyInfo: fingerprintSecret(apiKey, keySource),
+    },
+  );
   return apiKey || "";
 }
 
@@ -85,32 +120,62 @@ export async function saveProviderApiKey(
   const clean = apiKey || "";
   let savedInSecretStore = false;
 
-  if (pluginAPI && typeof pluginAPI.setSecret === "function") {
+  const hasSetSecret = Boolean(
+    pluginAPI && typeof pluginAPI.setSecret === "function",
+  );
+  const hasDeleteSecret = Boolean(
+    pluginAPI && typeof pluginAPI.deleteSecret === "function",
+  );
+
+  if (hasSetSecret && pluginAPI?.setSecret) {
     try {
       if (clean) {
         await pluginAPI.setSecret(secretKey, clean);
-      } else if (typeof pluginAPI.deleteSecret === "function") {
+      } else if (hasDeleteSecret && pluginAPI.deleteSecret) {
         await pluginAPI.deleteSecret(secretKey);
       } else {
         await pluginAPI.setSecret(secretKey, "");
       }
       savedInSecretStore = true;
     } catch (e) {
-      recordDiagnosticError("storage:setSecret", e);
+      recordDiagnosticError("storage:setSecret", e, { provider, secretKey });
     }
   }
 
+  let savedInLocalFallback = false;
   if (typeof localStorage !== "undefined") {
     try {
       if (!clean || savedInSecretStore) {
         localStorage.removeItem(localKey);
       } else {
         localStorage.setItem(localKey, clean);
+        savedInLocalFallback = true;
       }
     } catch (e) {
       recordDiagnosticError("storage:saveLocalApiKey", e);
     }
   }
+
+  logDiagnostic(
+    clean ? "info" : "warn",
+    "storage:saveApiKey",
+    clean ? "Saved provider API key" : "Cleared provider API key",
+    {
+      provider,
+      hasSetSecret,
+      hasDeleteSecret,
+      savedInSecretStore,
+      savedInLocalFallback,
+      keyInfo: fingerprintSecret(
+        clean,
+        savedInSecretStore
+          ? "secret-store"
+          : savedInLocalFallback
+            ? "localStorage"
+            : "none",
+      ),
+    },
+  );
 }
 
 export async function loadMcpAuthTokens(
