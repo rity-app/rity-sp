@@ -137,11 +137,11 @@ pnpm run check && pnpm run build
 
 Licensed under the **PolyForm Internal Use License 1.0.0**, with an additional permission explicitly granting **personal, non-commercial use by individuals** (see the top of [LICENSE](LICENSE)).
 
-**TL;DR (plain-English summary, not legally binding — the `LICENSE` file governs):**
+**TL;DR (plain-English summary, not legally binding; the `LICENSE` file governs):**
 
 - **You can:** Use Rity for personal use or internal business use, and modify it locally for your own use.
 - **You can:** Fork this repo on GitHub solely to submit pull requests back to `rity-app/rity-sp`.
-- **Anything else:** Please shoot me a message—open an issue on GitHub or email `lucasgh@mailbox.org`. I'm generally open to chatting about exceptions, forks, or any other questions.
+- **Anything else:** Open an issue on GitHub or email `lucasgh@mailbox.org`. I am open to discussing exceptions, forks, or other questions.
 
 Third-party licenses for bundled libraries are in [THIRD_PARTY_LICENSES.txt](THIRD_PARTY_LICENSES.txt).
 

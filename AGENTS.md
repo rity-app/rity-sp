@@ -161,7 +161,7 @@ Super Productivity plugin (manifest v1) written in strict TypeScript 7 (`strict:
 External human contributors may use plain Git (`CONTRIBUTING.md`). **AI agents in this repo are strictly `jj`-only:**
 
 - **NEVER run `git` commands directly** (read-only OR mutating). Use `jj` (`jj status`, `jj diff`, `jj log`, `jj show`, `jj file list`, `jj file search`, `jj file annotate`).
-- **Auto-commit clean local work with `jj`:** As you complete coherent, verified units of work (after running `just check` / `just`), create clean local Conventional Commits automatically using `jj commit -m "<type>(<scope>): <summary>"` (non-interactive only — always pass `-m`).
+- **Auto-commit clean local work with `jj`:** As you complete coherent, verified units of work (after running `just check` / `just`), create clean local Conventional Commits automatically using `jj commit -m "<type>(<scope>): <summary>"` (non-interactive only; always pass `-m`).
 - **Always outline local commits:** In your final summary, list every commit created (`change_id`/`commit_id` short + message + files/scope).
 - **Hard safety boundaries (require explicit user ask):**
   - **NEVER** push remotely (`jj git push`).
