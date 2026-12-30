@@ -2377,3 +2377,42 @@ test("update_counter and manage_repeating_task emit and revert undo payloads", a
   assert.strictEqual(repeatCfg.repeatCycle, "DAILY");
   assert.strictEqual(repeatCfg.repeatEvery, 1);
 });
+
+test("update_counter increment/decrement omits _undo when SP omits existing counter record", async () => {
+  const today = new Date().toISOString().slice(0, 10);
+  const countOnDay: Record<string, number> = { [today]: 2 };
+  const mockAPI = {
+    getAllSimpleCounters: async () => [],
+    getAppState: async () => ({ simpleCounters: [] }),
+    incrementCounter: async (_id: string, delta: number) => {
+      countOnDay[today] = (countOnDay[today] ?? 0) + delta;
+      return countOnDay[today];
+    },
+    decrementCounter: async (_id: string, delta: number) => {
+      countOnDay[today] = (countOnDay[today] ?? 0) - delta;
+      return countOnDay[today];
+    },
+  };
+
+  const incRes = await execTool(
+    "update_counter",
+    { counter_id: "missing-counter", action: "increment", value: 2 },
+    mockAPI,
+    "build",
+    null,
+  );
+  assert.strictEqual(incRes.success, true);
+  assert.strictEqual(incRes.value, 4);
+  assert.strictEqual(incRes._undo, undefined);
+
+  const decRes = await execTool(
+    "update_counter",
+    { counter_id: "missing-counter", action: "decrement", value: 1 },
+    mockAPI,
+    "build",
+    null,
+  );
+  assert.strictEqual(decRes.success, true);
+  assert.strictEqual(decRes.value, 3);
+  assert.strictEqual(decRes._undo, undefined);
+});

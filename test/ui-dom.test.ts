@@ -1371,4 +1371,280 @@ describe("app.ts pendingAction & modeOverride regressions", () => {
       ctx.restore();
     }
   });
+
+  test("onNewConversation confirms LRU eviction at 20-chat cap and mentions synced deletion", async () => {
+    vi.resetModules();
+    const g = globalThis as Record<string, unknown>;
+    const prevPluginAPI = g.PluginAPI;
+    document.body.innerHTML = '<div id="app"></div>';
+
+    const order: string[] = [];
+    const synced: Record<string, string> = {};
+    for (let i = 1; i <= 20; i++) {
+      const id = `c_${i}`;
+      order.push(id);
+      synced[`conv:${id}`] = JSON.stringify({
+        id,
+        title: i === 2 ? "Oldest <LRU> Chat" : `Chat ${i}`,
+        messages: [],
+        createdAt: i === 2 ? 100 : 1000 + i,
+        updatedAt: i === 2 ? 100 : 1000 + i,
+      });
+    }
+    synced["conv:meta"] = JSON.stringify({
+      activeId: "c_1",
+      order,
+      metaUpdatedAt: 2000,
+    });
+    synced.config = JSON.stringify({
+      provider: "openrouter",
+      model: "test/model",
+      syncConversations: true,
+    });
+
+    const dialogCalls: Array<{ title: string; htmlContent: string }> = [];
+    let dialogResult = "Cancel";
+    Object.defineProperty(window, "parent", {
+      configurable: true,
+      value: { postMessage() {} },
+    });
+
+    g.PluginAPI = {
+      loadSyncedData: async (k = "__default__") => synced[k] ?? null,
+      persistDataSynced: async (val: string, k = "__default__") => {
+        synced[k] = val;
+      },
+      listSyncedDataKeys: async (prefix = "") =>
+        Object.keys(synced).filter((k) => k.startsWith(prefix)),
+      getSecret: async () => "sk-test-key",
+      setSecret: async () => {},
+      deleteSecret: async () => {},
+      getTasks: async () => [],
+      getAllProjects: async () => [],
+      getAllTags: async () => [],
+      showSnack: () => {},
+      openDialog: async (opts: { title?: string; htmlContent?: string }) => {
+        dialogCalls.push({
+          title: opts.title ?? "",
+          htmlContent: opts.htmlContent ?? "",
+        });
+        return dialogResult;
+      },
+    };
+
+    try {
+      const appMod = await import("../src/app.ts");
+      const stateMod = await import("../src/state.svelte.ts");
+      appMod.startBootstrap();
+
+      await waitFor(() => {
+        expect(stateMod.ui.conversations?.list.length).toBe(20);
+      });
+
+      const newBtn = document.querySelector<HTMLButtonElement>("#new-chat-btn");
+      expect(newBtn).toBeTruthy();
+
+      // Cancel preserves all 20 chats and escapes HTML in victim title
+      if (newBtn) await fireEvent.click(newBtn);
+      await waitFor(() => {
+        expect(dialogCalls.length).toBe(1);
+      });
+      expect(dialogCalls[0]?.title).toContain("Chat Limit Reached (20)");
+      expect(dialogCalls[0]?.htmlContent).toContain("Oldest &lt;LRU&gt; Chat");
+      expect(dialogCalls[0]?.htmlContent).toContain(
+        "deleted across synced devices",
+      );
+      expect(stateMod.ui.conversations?.list.length).toBe(20);
+      expect(stateMod.ui.conversations?.list.some((c) => c.id === "c_2")).toBe(
+        true,
+      );
+
+      // Confirm evicts the LRU chat and creates the new chat
+      dialogResult = "Delete & Create";
+      if (newBtn) await fireEvent.click(newBtn);
+      await waitFor(() => {
+        expect(dialogCalls.length).toBe(2);
+        expect(
+          stateMod.ui.conversations?.list.some((c) => c.id === "c_2"),
+        ).toBe(false);
+      });
+      expect(stateMod.ui.conversations?.list.length).toBe(20);
+
+      // When syncConversations is false, confirmation omits synced deletion wording
+      if (stateMod.ui.config) {
+        stateMod.ui.config.syncConversations = false;
+      }
+      dialogResult = "Cancel";
+      if (newBtn) await fireEvent.click(newBtn);
+      await waitFor(() => {
+        expect(dialogCalls.length).toBe(3);
+      });
+      expect(dialogCalls[2]?.htmlContent).not.toContain(
+        "deleted across synced devices",
+      );
+    } finally {
+      if (typeof localStorage !== "undefined") localStorage.clear();
+      g.PluginAPI = prevPluginAPI;
+      Object.defineProperty(window, "parent", {
+        configurable: true,
+        value: window,
+      });
+      document.body.innerHTML = "";
+    }
+  });
+
+  test("scheduleDataChangedRefresh throttles to 10s and skips when document.hidden", async () => {
+    vi.resetModules();
+    if (typeof localStorage !== "undefined") localStorage.clear();
+    const g = globalThis as Record<string, unknown>;
+    const prevPluginAPI = g.PluginAPI;
+    const prevHidden = Object.getOwnPropertyDescriptor(document, "hidden");
+    const dateSpy = vi.spyOn(Date, "now");
+    let nowMs = 1_000_000;
+    dateSpy.mockImplementation(() => nowMs);
+    let getTasksCalls = 0;
+    let hidden = false;
+
+    Object.defineProperty(document, "hidden", {
+      configurable: true,
+      get: () => hidden,
+    });
+    document.body.innerHTML = '<div id="app"></div>';
+
+    const convId = "c_throttle_1";
+    const synced: Record<string, string> = {
+      config: JSON.stringify({ provider: "openrouter", model: "test/model" }),
+      [`conv:${convId}`]: JSON.stringify({
+        id: convId,
+        title: "Throttle Test",
+        messages: [],
+        createdAt: 1000,
+        updatedAt: 1000,
+      }),
+      "conv:meta": JSON.stringify({
+        activeId: convId,
+        order: [convId],
+        metaUpdatedAt: 1000,
+      }),
+    };
+
+    Object.defineProperty(window, "parent", {
+      configurable: true,
+      value: {
+        postMessage(msg: unknown) {
+          if (
+            msg &&
+            typeof msg === "object" &&
+            (msg as Record<string, unknown>).type === "handshake"
+          ) {
+            queueMicrotask(() => {
+              window.dispatchEvent(
+                new MessageEvent("message", {
+                  data: {
+                    channel: "sp-ai-assistant",
+                    type: "host-state",
+                    mcpSummary: [],
+                    activeRun: null,
+                  },
+                }),
+              );
+            });
+          }
+        },
+      },
+    });
+
+    g.PluginAPI = {
+      loadSyncedData: async (k = "__default__") => synced[k] ?? null,
+      persistDataSynced: async (val: string, k = "__default__") => {
+        synced[k] = val;
+      },
+      listSyncedDataKeys: async (prefix = "") =>
+        Object.keys(synced).filter((k) => k.startsWith(prefix)),
+      getSecret: async () => "sk-test-key",
+      setSecret: async () => {},
+      deleteSecret: async () => {},
+      getTasks: async () => {
+        getTasksCalls++;
+        return [];
+      },
+      getAllProjects: async () => [],
+      getAllTags: async () => [],
+      showSnack: () => {},
+    };
+
+    const origAddEventListener = window.addEventListener.bind(window);
+    const capturedMsgListeners: Array<EventListenerOrEventListenerObject> = [];
+    const addListenerSpy = vi
+      .spyOn(window, "addEventListener")
+      .mockImplementation((type, listener, options) => {
+        if (type === "message" && listener) {
+          capturedMsgListeners.push(listener);
+        }
+        origAddEventListener(type, listener, options);
+      });
+
+    const sendDataChanged = () => {
+      const ev = new MessageEvent("message", {
+        data: { channel: "sp-ai-assistant", type: "host-data-changed" },
+      });
+      for (const l of capturedMsgListeners) {
+        if (typeof l === "function") l(ev);
+        else l.handleEvent(ev);
+      }
+    };
+
+    try {
+      const appMod = await import("../src/app.ts");
+      const stateMod = await import("../src/state.svelte.ts");
+      appMod.startBootstrap();
+      await waitFor(() => {
+        expect(stateMod.ui.conversations?.activeId).toBe(convId);
+        expect(stateMod.ui.hostAvailable).toBe(true);
+      });
+      const baseline = getTasksCalls;
+
+      // Hidden tab skips refresh
+      hidden = true;
+      nowMs += 20_000;
+      sendDataChanged();
+      await new Promise((r) => setTimeout(r, 20));
+      expect(getTasksCalls).toBe(baseline);
+
+      // Visible tab refreshes once, then throttles subsequent call within 10s
+      hidden = false;
+      nowMs += 20_000;
+      sendDataChanged();
+      await waitFor(() => {
+        expect(getTasksCalls).toBe(baseline + 1);
+      });
+
+      nowMs += 2_000;
+      sendDataChanged();
+      await new Promise((r) => setTimeout(r, 20));
+      expect(getTasksCalls).toBe(baseline + 1);
+
+      // After 10s window elapses, next event refreshes immediately
+      nowMs += 10_000;
+      sendDataChanged();
+      await waitFor(() => {
+        expect(getTasksCalls).toBe(baseline + 2);
+      });
+    } finally {
+      addListenerSpy.mockRestore();
+      for (const l of capturedMsgListeners) {
+        window.removeEventListener("message", l);
+      }
+      dateSpy.mockRestore();
+      if (prevHidden) {
+        Object.defineProperty(document, "hidden", prevHidden);
+      }
+      g.PluginAPI = prevPluginAPI;
+      Object.defineProperty(window, "parent", {
+        configurable: true,
+        value: window,
+      });
+      document.body.innerHTML = "";
+    }
+  });
 });
