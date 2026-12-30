@@ -796,6 +796,28 @@ export async function saveConversations(
   });
 }
 
+export function findEvictionCandidate(
+  convs: ConversationsStore | null | undefined,
+): Conversation | null {
+  const list = convs?.list;
+  if (!Array.isArray(list) || list.length === 0) return null;
+  let best: Conversation | null = null;
+  let bestTs = Infinity;
+  const activeId = list.length > 1 ? convs?.activeId : null;
+  for (let i = 0; i < list.length; i++) {
+    const c = list[i];
+    if (!c) continue;
+    if (activeId && c.id === activeId) continue;
+    const ts = c.updatedAt || c.createdAt || 0;
+    // Use <= so ties break deterministically toward the last index in list.
+    if (best === null || ts <= bestTs) {
+      best = c;
+      bestTs = ts;
+    }
+  }
+  return best ?? list[list.length - 1] ?? null;
+}
+
 export function createConversation(
   titleOrConvs: string | ConversationsStore = "New Chat",
   maybeTitle?: string,
@@ -807,13 +829,17 @@ export function createConversation(
   if (convs) {
     if (!convs.list) convs.list = [];
     if (convs.list.length >= MAX_CONVERSATIONS) {
-      const popped = convs.list.pop();
-      if (popped?.id) {
-        const evictedId = popped.id;
-        if (!convs._deletedMap) convs._deletedMap = {};
-        convs._deletedMap[evictedId] = Date.now();
-        if (!convs._pendingEvictedIds) convs._pendingEvictedIds = [];
-        convs._pendingEvictedIds.push(evictedId);
+      const victim = findEvictionCandidate(convs);
+      if (victim) {
+        const idx = convs.list.indexOf(victim);
+        if (idx >= 0) convs.list.splice(idx, 1);
+        if (victim.id) {
+          const evictedId = victim.id;
+          if (!convs._deletedMap) convs._deletedMap = {};
+          convs._deletedMap[evictedId] = Date.now();
+          if (!convs._pendingEvictedIds) convs._pendingEvictedIds = [];
+          convs._pendingEvictedIds.push(evictedId);
+        }
       }
     }
   }

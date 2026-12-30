@@ -139,6 +139,36 @@ export type UndoPayload =
       taskId: string;
       prevParentId: string | null;
     }
+  | { type: "delete_created_project"; projectId: string }
+  | {
+      type: "restore_project";
+      projectId: string;
+      snapshot: Record<string, unknown>;
+    }
+  | {
+      type: "restore_tag";
+      tagId: string;
+      snapshot: Record<string, unknown>;
+    }
+  | {
+      type: "restore_counter";
+      counterId: string;
+      action: "set_today" | "set_date" | "toggle" | "meta";
+      value?: number;
+      date?: string;
+      snapshot?: Record<string, unknown>;
+    }
+  | {
+      type: "restore_order";
+      contextId: string;
+      contextType: "project" | "task";
+      taskIds: string[];
+    }
+  | {
+      type: "restore_repeat_cfg";
+      repeatCfgId: string;
+      snapshot: Record<string, unknown>;
+    }
   | { type: "restore_memory"; previous: string }
   | { type: "batch"; items: UndoPayload[] };
 

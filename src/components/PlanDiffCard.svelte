@@ -239,6 +239,12 @@
       .map((a) => a.undo)
       .filter((u): u is UndoPayload => Boolean(u)),
   );
+  const nonUndoableAppliedCount = $derived(
+    actions.filter((a) => a.status === "applied" && !a.undo).length,
+  );
+  const revertedCount = $derived(
+    actions.filter((a) => a.status === "reverted").length,
+  );
   const isPending = $derived(status === "pending");
 
   function persistSnapshot(
@@ -479,7 +485,9 @@
     {:else}
       <span class="plan-diff-done-note">
         {status === "reverted"
-          ? "All applied changes reverted."
+          ? nonUndoableAppliedCount > 0
+            ? `Reverted ${revertedCount}; ${nonUndoableAppliedCount} not undoable.`
+            : "All applied changes reverted."
           : "Changes applied."}
       </span>
     {/if}

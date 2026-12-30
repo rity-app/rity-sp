@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { READ_ONLY_TOOLS } from "../tools/schemas.ts";
   import type { TurnStep, UndoPayload } from "../types.ts";
   import MarkdownBody from "./MarkdownBody.svelte";
 
@@ -181,6 +182,19 @@
     }
   }
 
+  const nonUndoableCount = $derived.by(() => {
+    let count = 0;
+    steps.forEach((step) => {
+      if (step.type !== "tool") return;
+      const isErr = isStepError(step);
+      if (isErr || step._reverted) return;
+      if (READ_ONLY_TOOLS.includes(step.name)) return;
+      const undoPayload = extractStepUndo(step, isErr);
+      if (!undoPayload) count++;
+    });
+    return count;
+  });
+
   async function handleUndoTurn(ev: MouseEvent): Promise<void> {
     ev.stopPropagation();
     if (!onRevertStep || turnRevertState !== "idle") return;
@@ -202,8 +216,12 @@
     stepStatus = nextStatus;
     turnRevertLabel =
       revertedCount === snapshot.length
-        ? "Turn Reverted"
-        : `Reverted ${revertedCount}/${snapshot.length}`;
+        ? nonUndoableCount > 0
+          ? `Reverted ${revertedCount} (${nonUndoableCount} not undoable)`
+          : "Turn Reverted"
+        : nonUndoableCount > 0
+          ? `Reverted ${revertedCount}/${snapshot.length} (${nonUndoableCount} not undoable)`
+          : `Reverted ${revertedCount}/${snapshot.length}`;
     turnRevertState = "done";
     if (revertedCount > 0 && onUndoSuccess) {
       await onUndoSuccess("turn");

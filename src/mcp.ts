@@ -438,7 +438,7 @@ interface RawMcpTool {
   name: string;
   description?: string;
   inputSchema?: Record<string, unknown>;
-  annotations?: { readOnlyHint?: boolean };
+  annotations?: { readOnlyHint?: boolean; destructiveHint?: boolean };
 }
 
 async function sendNotification(
@@ -468,12 +468,27 @@ async function sendNotification(
   }
 }
 
+const READ_ONLY_MCP_NAME_RE = /^(get|list|search|read|fetch)_/i;
+const MUTATING_MCP_TOKEN_RE =
+  /(^|_)(create|update|delete|remove|write|set|add|post|put|patch|send|exec|run|mark|toggle|clear|move|modify|save|sync|drop|reset|trigger|start|stop|close|open|insert|append|replace|archive|complete)(_|$)/i;
+
+function isMcpToolReadOnly(tool: RawMcpTool): boolean {
+  if (typeof tool.annotations?.readOnlyHint === "boolean") {
+    return tool.annotations.readOnlyHint;
+  }
+  if (tool.annotations?.destructiveHint === true) {
+    return false;
+  }
+  return (
+    READ_ONLY_MCP_NAME_RE.test(tool.name) &&
+    !MUTATING_MCP_TOKEN_RE.test(tool.name)
+  );
+}
+
 function mapRawMcpTools(url: string, rawTools: RawMcpTool[]): McpToolRecord[] {
   return rawTools.map((t) => {
     const sanitizedName = String(t.name || "").replace(/[^a-zA-Z0-9_-]/g, "_");
-    const isReadOnly =
-      Boolean(t.annotations?.readOnlyHint) ||
-      /^(get|list|search|read|fetch)_/i.test(t.name);
+    const isReadOnly = isMcpToolReadOnly(t);
     return {
       originalName: t.name,
       sanitizedName,

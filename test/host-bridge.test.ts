@@ -665,3 +665,57 @@ test("host.js reruns refreshHostConfigAndMcp when PERSISTED_DATA_CHANGED fires m
     g.PluginAPI = prevPluginAPI;
   }
 });
+
+test("ai-breakdown task context menu entry does not force mode: 'build'", async () => {
+  const g = globalThis as Record<string, unknown>;
+  const prevWindow = globalThis.window;
+  const prevPluginAPI = g.PluginAPI;
+  const entries: Array<{
+    id: string;
+    onClick: (ctx: { taskId: string }) => Promise<void>;
+  }> = [];
+  const persisted: Record<string, string> = {};
+  let unloadCallback: (() => void) | null = null;
+
+  g.PluginAPI = {
+    registerTaskContextMenuEntry(entry: {
+      id: string;
+      onClick: (ctx: { taskId: string }) => Promise<void>;
+    }) {
+      entries.push(entry);
+    },
+    persistDataSynced: async (val: string, key = "__default__") => {
+      persisted[key] = val;
+    },
+    loadSyncedData: async (key = "__default__") => persisted[key] ?? null,
+    listSyncedDataKeys: async () => Object.keys(persisted),
+    showIndexHtmlAsView() {},
+    onUnload(cb: () => void) {
+      unloadCallback = cb;
+    },
+  };
+
+  try {
+    registerHostFeatures();
+    const breakdown = entries.find((e) => e.id === "ai-breakdown");
+    assert.ok(breakdown);
+    await breakdown.onClick({ taskId: "t-123" });
+    const rawPending = persisted["pending-action"];
+    assert.ok(rawPending);
+    const pending = JSON.parse(rawPending) as Record<string, unknown>;
+    assert.strictEqual(pending.taskId, "t-123");
+    assert.strictEqual(pending.mode, undefined);
+
+    const triagePlan = entries.find((e) => e.id === "ai-triage-plan");
+    assert.ok(triagePlan);
+    await triagePlan.onClick({ taskId: "t-123" });
+    const planPending = JSON.parse(
+      persisted["pending-action"] ?? "{}",
+    ) as Record<string, unknown>;
+    assert.strictEqual(planPending.mode, "plan");
+  } finally {
+    if (unloadCallback) (unloadCallback as unknown as () => void)();
+    g.window = prevWindow;
+    g.PluginAPI = prevPluginAPI;
+  }
+});

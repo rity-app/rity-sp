@@ -416,3 +416,64 @@ test("saveConfig and loadConfig round-trip mcpStdioServers strictly via localSto
     });
   }
 });
+
+test("MCP read-only classification respects explicit readOnlyHint: false, destructiveHint: true, and mutating verb tokens", async () => {
+  try {
+    await syncMcpServers(
+      { mcpEndpoints: "https://mcp-ro-test.example.test/rpc" },
+      {
+        force: true,
+        fetchImpl: async (_url, init) => {
+          const body = JSON.parse(
+            typeof init?.body === "string" ? init.body : "{}",
+          ) as { id?: number; method: string };
+          if (body.method === "initialize") {
+            return new Response(
+              JSON.stringify({ jsonrpc: "2.0", id: body.id, result: {} }),
+              { status: 200, headers: { "content-type": "application/json" } },
+            );
+          }
+          if (body.method === "tools/list") {
+            return new Response(
+              JSON.stringify({
+                jsonrpc: "2.0",
+                id: body.id,
+                result: {
+                  tools: [
+                    {
+                      name: "get_or_create_ticket_explicit_false",
+                      annotations: { readOnlyHint: false },
+                    },
+                    { name: "get_or_create_ticket" },
+                    { name: "list_items" },
+                    {
+                      name: "fetch_item",
+                      annotations: { destructiveHint: true },
+                    },
+                    {
+                      name: "run_query",
+                      annotations: { readOnlyHint: true },
+                    },
+                  ],
+                },
+              }),
+              { status: 200, headers: { "content-type": "application/json" } },
+            );
+          }
+          return new Response("", { status: 200 });
+        },
+      },
+    );
+
+    assert.strictEqual(
+      isReadOnlyMcpTool("mcp__get_or_create_ticket_explicit_false"),
+      false,
+    );
+    assert.strictEqual(isReadOnlyMcpTool("mcp__get_or_create_ticket"), false);
+    assert.strictEqual(isReadOnlyMcpTool("mcp__list_items"), true);
+    assert.strictEqual(isReadOnlyMcpTool("mcp__fetch_item"), false);
+    assert.strictEqual(isReadOnlyMcpTool("mcp__run_query"), true);
+  } finally {
+    disconnectAllMcpServers();
+  }
+});

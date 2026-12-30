@@ -1192,7 +1192,30 @@ export const TASK_TOOL_HANDLERS: Record<string, ToolHandler> = {
     const normalizedContextType = (
       args.context_type === "parent" ? "task" : args.context_type
     ) as "project" | "task";
+    let prevOrder: string[] | null = null;
     if (typeof host.workspace.reorderTasks === "function") {
+      try {
+        if (normalizedContextType === "task") {
+          const allTasks = await host.workspace.getTasks();
+          const parent = allTasks.find((t) => t.id === contextId);
+          if (parent && Array.isArray(parent.subTaskIds)) {
+            prevOrder = parent.subTaskIds.slice();
+          } else {
+            const children = allTasks
+              .filter((t) => t.parentId === contextId)
+              .map((t) => t.id);
+            if (children.length > 0) prevOrder = children;
+          }
+        } else if (typeof host.workspace.getAllProjects === "function") {
+          const allProjects = await host.workspace.getAllProjects();
+          const project = allProjects.find((p) => p.id === contextId) as
+            | { id: string; taskIds?: string[] }
+            | undefined;
+          if (project && Array.isArray(project.taskIds)) {
+            prevOrder = project.taskIds.slice();
+          }
+        }
+      } catch {}
       await host.workspace.reorderTasks(
         taskIds,
         contextId,
@@ -1207,7 +1230,19 @@ export const TASK_TOOL_HANDLERS: Record<string, ToolHandler> = {
         } catch {}
       }
     }
-    return { success: true };
+    return {
+      success: true,
+      ...(prevOrder && prevOrder.length > 0
+        ? {
+            _undo: {
+              type: "restore_order" as const,
+              contextId,
+              contextType: normalizedContextType,
+              taskIds: prevOrder,
+            },
+          }
+        : {}),
+    };
   },
 
   async plan_tasks_for_today(args, host) {

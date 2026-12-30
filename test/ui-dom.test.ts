@@ -1,12 +1,14 @@
 // @vitest-environment jsdom
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, waitFor } from "@testing-library/svelte";
-import { afterEach, describe, expect, test } from "vite-plus/test";
+import { afterEach, describe, expect, test, vi } from "vite-plus/test";
 import App from "../src/components/App.svelte";
 import ChatFeed from "../src/components/ChatFeed.svelte";
 import Composer from "../src/components/Composer.svelte";
 import Inspector from "../src/components/Inspector.svelte";
+import PlanDiffCard from "../src/components/PlanDiffCard.svelte";
 import SettingsModal from "../src/components/SettingsModal.svelte";
+import TurnTimeline from "../src/components/TurnTimeline.svelte";
 import { preserveInMemoryAttachments } from "../src/conversations.ts";
 import {
   type AppControllerActions,
@@ -1056,5 +1058,317 @@ describe("Svelte 5 UI DOM tests", () => {
       el.textContent?.includes("Here is the plan I recommend:"),
     );
     expect(finalMatching.length).toBe(1);
+  });
+
+  test("TurnTimeline reports non-undoable mutating steps on Undo Turn", async () => {
+    const { container } = render(TurnTimeline, {
+      props: {
+        steps: [
+          {
+            type: "tool",
+            name: "create_task",
+            summary: "Task 1",
+            ok: true,
+            undo: { type: "delete_created_task", taskId: "t1" },
+          },
+          {
+            type: "tool",
+            name: "create_task",
+            summary: "Task 2",
+            ok: true,
+            undo: { type: "delete_created_task", taskId: "t2" },
+          },
+          {
+            type: "tool",
+            name: "delete_task",
+            summary: "Deleted old task",
+            ok: true,
+          },
+        ],
+        onRevertStep: async () => true,
+      },
+    });
+
+    const undoAllBtn =
+      container.querySelector<HTMLButtonElement>(".turn-undo-all-btn");
+    expect(undoAllBtn).toBeTruthy();
+    if (undoAllBtn) await fireEvent.click(undoAllBtn);
+    await waitFor(() => {
+      expect(undoAllBtn?.textContent?.trim()).toBe(
+        "Reverted 2 (1 not undoable)",
+      );
+    });
+  });
+
+  test("PlanDiffCard reports non-undoable applied actions on Undo Turn", async () => {
+    const { container } = render(PlanDiffCard, {
+      props: {
+        proposal: {
+          id: "prop_partial",
+          summary: "Mixed edits",
+          status: "applied",
+          actions: [
+            {
+              id: "a1",
+              label: "Create task",
+              tool: "create_task",
+              args: { title: "New" },
+              status: "applied",
+              undo: { type: "delete_created_task", taskId: "t1" },
+            },
+            {
+              id: "a2",
+              label: "Delete old task",
+              tool: "delete_task",
+              args: { task_id: "t_old" },
+              status: "applied",
+            },
+          ],
+        },
+        onExecuteAction: async () => ({ ok: true }),
+        onRevertBatch: async () => true,
+        onProposalChange: () => {},
+        onSelectTask: () => {},
+      },
+    });
+
+    const undoBtn =
+      container.querySelector<HTMLButtonElement>(".action-undo-btn");
+    expect(undoBtn).toBeTruthy();
+    if (undoBtn) await fireEvent.click(undoBtn);
+    await waitFor(() => {
+      expect(
+        container.querySelector(".plan-diff-done-note")?.textContent?.trim(),
+      ).toBe("Reverted 1; 1 not undoable.");
+    });
+  });
+});
+
+describe("app.ts pendingAction & modeOverride regressions", () => {
+  async function bootAppWithHost(options: {
+    initialMode: "plan" | "build";
+    pendingAction: Record<string, unknown>;
+    activeRun?: {
+      status: "running";
+      convId: string;
+      messages: Array<Record<string, unknown>>;
+    } | null;
+  }) {
+    vi.resetModules();
+    const g = globalThis as Record<string, unknown>;
+    const prevPluginAPI = g.PluginAPI;
+    document.body.innerHTML = '<div id="app"></div>';
+
+    const convId = "c_boot_1";
+    const synced: Record<string, string> = {
+      config: JSON.stringify({
+        provider: "openrouter",
+        model: "test/model",
+        mode: options.initialMode,
+      }),
+      "pending-action": JSON.stringify({
+        timestamp: Date.now(),
+        ...options.pendingAction,
+      }),
+      [`conv:${convId}`]: JSON.stringify({
+        id: convId,
+        title: "Test Chat",
+        messages: [],
+        createdAt: 1000,
+        updatedAt: 1000,
+      }),
+      "conv:meta": JSON.stringify({
+        activeId: convId,
+        order: [convId],
+        metaUpdatedAt: 1000,
+      }),
+    };
+    const posted: Array<Record<string, unknown>> = [];
+
+    const dispatchHostMsg = (data: Record<string, unknown>) => {
+      const ev = new MessageEvent("message", {
+        data: { channel: "sp-ai-assistant", ...data },
+      });
+      window.dispatchEvent(ev);
+    };
+
+    const mockParent = {
+      postMessage(msg: unknown) {
+        if (msg && typeof msg === "object") {
+          const rec = msg as Record<string, unknown>;
+          posted.push(rec);
+          if (rec.type === "handshake") {
+            queueMicrotask(() => {
+              dispatchHostMsg({
+                type: "host-state",
+                mcpSummary: [],
+                activeRun: options.activeRun ?? null,
+              });
+            });
+          }
+        }
+      },
+    };
+    Object.defineProperty(window, "parent", {
+      configurable: true,
+      value: mockParent,
+    });
+
+    g.PluginAPI = {
+      loadSyncedData: async (k = "__default__") => synced[k] ?? null,
+      persistDataSynced: async (val: string, k = "__default__") => {
+        synced[k] = val;
+      },
+      listSyncedDataKeys: async (prefix = "") =>
+        Object.keys(synced).filter((k) => k.startsWith(prefix)),
+      getSecret: async () => "sk-test-key",
+      setSecret: async () => {},
+      deleteSecret: async () => {},
+      getTasks: async () => [],
+      getAllProjects: async () => [],
+      getAllTags: async () => [],
+      showSnack: () => {},
+    };
+
+    const appMod = await import("../src/app.ts");
+    const stateMod = await import("../src/state.svelte.ts");
+    stateMod.ui.currentMode = options.initialMode;
+    appMod.startBootstrap();
+
+    const restore = () => {
+      g.PluginAPI = prevPluginAPI;
+      Object.defineProperty(window, "parent", {
+        configurable: true,
+        value: window,
+      });
+      document.body.innerHTML = "";
+    };
+
+    return { posted, ui: stateMod.ui, convId, dispatchHostMsg, restore };
+  }
+
+  test("pendingAction mode:'plan' overrides one turn without mutating ui.currentMode", async () => {
+    const ctx = await bootAppWithHost({
+      initialMode: "build",
+      pendingAction: {
+        taskId: "t-1",
+        mode: "plan",
+        prompt: "Triage this safely.",
+      },
+    });
+    try {
+      await waitFor(() => {
+        const runTurn = ctx.posted.find((m) => m.type === "run-turn");
+        expect(runTurn).toBeTruthy();
+        expect(runTurn?.currentMode).toBe("plan");
+      });
+      expect(ctx.ui.currentMode).toBe("build");
+    } finally {
+      ctx.restore();
+    }
+  });
+
+  test("pendingAction mode:'build' never escalates ASK mode ('plan') to AUTO", async () => {
+    const ctx = await bootAppWithHost({
+      initialMode: "plan",
+      pendingAction: {
+        taskId: "t-2",
+        mode: "build",
+        prompt: "Break down task.",
+      },
+    });
+    try {
+      await waitFor(() => {
+        const runTurn = ctx.posted.find((m) => m.type === "run-turn");
+        expect(runTurn).toBeTruthy();
+        expect(runTurn?.currentMode).toBe("plan");
+      });
+      expect(ctx.ui.currentMode).toBe("plan");
+    } finally {
+      ctx.restore();
+    }
+  });
+
+  test("pendingAction queued during an active turn dispatches after complete", async () => {
+    const ctx = await bootAppWithHost({
+      initialMode: "plan",
+      pendingAction: {
+        taskId: "t-queued",
+        prompt: "Follow-up task action.",
+      },
+      activeRun: {
+        status: "running",
+        convId: "c_boot_1",
+        messages: [],
+      },
+    });
+    try {
+      await waitFor(() => {
+        expect(ctx.ui.isProcessing).toBe(true);
+      });
+      // Give init() time to consume pendingAction and queue it.
+      await new Promise((r) => setTimeout(r, 30));
+      expect(ctx.posted.filter((m) => m.type === "run-turn").length).toBe(0);
+
+      // Complete the active run cleanly -> queued action should now dispatch.
+      ctx.dispatchHostMsg({
+        type: "complete",
+        convId: ctx.convId,
+        messages: [],
+      });
+
+      await waitFor(() => {
+        const runTurn = ctx.posted.find((m) => m.type === "run-turn");
+        expect(runTurn).toBeTruthy();
+        expect(
+          typeof runTurn?.outboundPrompt === "string"
+            ? runTurn.outboundPrompt
+            : "",
+        ).toContain("t-queued");
+      });
+    } finally {
+      ctx.restore();
+    }
+  });
+
+  test("pendingAction queued during an active turn moves to composer on error", async () => {
+    const ctx = await bootAppWithHost({
+      initialMode: "plan",
+      pendingAction: {
+        taskId: "t-err",
+        prompt: "Run after failure.",
+      },
+      activeRun: {
+        status: "running",
+        convId: "c_boot_1",
+        messages: [],
+      },
+    });
+    try {
+      await waitFor(() => {
+        expect(ctx.ui.isProcessing).toBe(true);
+      });
+      await new Promise((r) => setTimeout(r, 30));
+      expect(ctx.posted.filter((m) => m.type === "run-turn").length).toBe(0);
+
+      ctx.dispatchHostMsg({
+        type: "error",
+        convId: ctx.convId,
+        message: "Network dropped",
+      });
+      ctx.dispatchHostMsg({
+        type: "complete",
+        convId: ctx.convId,
+        messages: [],
+      });
+
+      await waitFor(() => {
+        expect(ctx.ui.composerDraft).toContain("t-err");
+        expect(ctx.ui.composerDraft).toContain("Run after failure.");
+      });
+      expect(ctx.posted.filter((m) => m.type === "run-turn").length).toBe(0);
+    } finally {
+      ctx.restore();
+    }
   });
 });

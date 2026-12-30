@@ -14,7 +14,7 @@ import {
   isHostBridgeMessage,
 } from "./bridge.ts";
 import App from "./components/App.svelte";
-import { inferProvider, PROVIDERS } from "./config.ts";
+import { inferProvider, MAX_CONVERSATIONS, PROVIDERS } from "./config.ts";
 import {
   closeConversationInStore,
   collectUndoableStepsFromMessages,
@@ -53,9 +53,11 @@ import {
 import {
   consumePendingAction,
   createConversation,
+  findEvictionCandidate,
   loadConfig,
   loadConversations,
   loadMemory,
+  type PendingActionPayload,
   saveConversations,
   saveConversationsSyncBackup,
   saveMemory,
@@ -67,6 +69,7 @@ import {
   setMemoryAccessor,
 } from "./tools.ts";
 import type {
+  AgentMode,
   Attachment,
   ChatMessage,
   ConversationsStore,
@@ -88,6 +91,10 @@ interface ExtendedAgentEvent extends AgentEvent {
 let activeAbortController: AbortController | null = null;
 let appHostAdapter: HostAdapter | null = null;
 let dataChangedTimer: ReturnType<typeof setTimeout> | null = null;
+let lastDataChangedRefreshAt = 0;
+let queuedPendingAction: PendingActionPayload | null = null;
+let lastTurnHadErrorOrAbort = false;
+const DATA_CHANGED_THROTTLE_MS = 10_000;
 let streamingDraftText = "";
 let lastDraftBackupAt = 0;
 let pendingStreamRun: StreamingRunView | null = null;
@@ -283,6 +290,44 @@ async function maybeRevertDeletedTurnActions(
   return true;
 }
 
+function formatPendingActionPrompt(
+  pending: PendingActionPayload,
+): string | null {
+  if (pending.prompt) {
+    const prefix = pending.taskId ? `[Task ID: ${pending.taskId}]\n` : "";
+    return `${prefix}${pending.prompt}`;
+  }
+  if (pending.type === "quick_start") {
+    return "Review my tasks for today, check my schedule, and pick the single best next step.";
+  }
+  if (pending.type === "unstick" && pending.taskId) {
+    return `Help me get unstuck on task ${pending.taskId}. Pinpoint what is blocking progress and suggest one concrete low-friction first step.`;
+  }
+  return null;
+}
+
+function getSafePendingActionMode(
+  pending: PendingActionPayload,
+): AgentMode | null {
+  // Never escalate ASK ("plan") to AUTO ("build") from a pending action.
+  return pending.mode === "plan" ? "plan" : null;
+}
+
+function flushQueuedPendingAction(): void {
+  if (!queuedPendingAction || ui.isProcessing) return;
+  const next = queuedPendingAction;
+  queuedPendingAction = null;
+  const prompt = formatPendingActionPrompt(next);
+  if (!prompt) return;
+  if (ui.errorBanner || lastTurnHadErrorOrAbort) {
+    ui.composerDraft = prompt;
+    showSnack("Previous turn stopped — action placed in composer.", "INFO");
+    return;
+  }
+  const safeMode = getSafePendingActionMode(next);
+  void sendMessage(prompt, null, safeMode);
+}
+
 function handleAgentUiEvent(ev: ExtendedAgentEvent): void {
   if (!ev) return;
   const convs = ui.conversations;
@@ -290,6 +335,7 @@ function handleAgentUiEvent(ev: ExtendedAgentEvent): void {
 
   switch (ev.type) {
     case "turn-started": {
+      lastTurnHadErrorOrAbort = false;
       if (isActiveConv && Array.isArray(ev.messages)) {
         const active = convs?.list.find((c) => c.id === ev.convId);
         if (active) {
@@ -411,6 +457,7 @@ function handleAgentUiEvent(ev: ExtendedAgentEvent): void {
 
     case "aborted":
       if (!isActiveConv) break;
+      lastTurnHadErrorOrAbort = true;
       cancelPendingStreamRaf();
       ui.thinkingLabel = null;
       ui.streamingRun = null;
@@ -427,6 +474,7 @@ function handleAgentUiEvent(ev: ExtendedAgentEvent): void {
 
     case "error":
       if (!isActiveConv) break;
+      lastTurnHadErrorOrAbort = true;
       cancelPendingStreamRaf();
       ui.thinkingLabel = null;
       ui.streamingRun = null;
@@ -441,6 +489,7 @@ function handleAgentUiEvent(ev: ExtendedAgentEvent): void {
       clearEmbeddedRefsIfIdle();
       if (ev.skipped) {
         showSnack("Conversation is already compact.");
+        flushQueuedPendingAction();
         break;
       }
       if (ev.tokenStats) ui.tokenStats = restoreStats(ev.tokenStats);
@@ -456,14 +505,17 @@ function handleAgentUiEvent(ev: ExtendedAgentEvent): void {
         ui.scrollToBottomSeq += 1;
       }
       showSnack(`Compacted: ${ev.beforeTokens} -> ${ev.afterTokens} tokens`);
+      flushQueuedPendingAction();
       break;
 
     case "compact-aborted":
+      lastTurnHadErrorOrAbort = true;
       ui.thinkingLabel = null;
       ui.isProcessing = false;
       activeAbortController = null;
       clearEmbeddedRefsIfIdle();
       showSnack("Compaction stopped.");
+      flushQueuedPendingAction();
       break;
 
     case "complete":
@@ -494,6 +546,7 @@ function handleAgentUiEvent(ev: ExtendedAgentEvent): void {
         autoNameConv(convs, convs.activeId);
         notifyConversationsUpdated();
       }
+      flushQueuedPendingAction();
       break;
 
     case "mcp-summary":
@@ -501,9 +554,11 @@ function handleAgentUiEvent(ev: ExtendedAgentEvent): void {
       break;
 
     case "config-required":
+      lastTurnHadErrorOrAbort = true;
       ui.isProcessing = false;
       ui.configWarning = true;
       showSnack("Configure your API key in Settings.", "ERROR");
+      flushQueuedPendingAction();
       break;
   }
 }
@@ -582,6 +637,7 @@ async function compactConversation(extraInstruction = ""): Promise<void> {
 async function sendMessage(
   rawText: string,
   explicitAttachments: Attachment[] | null = null,
+  modeOverride: AgentMode | null = null,
 ): Promise<void> {
   if (ui.isProcessing) return;
   const attachments =
@@ -608,12 +664,15 @@ async function sendMessage(
   const convId = convs?.activeId;
   if (!convId || !convs || !ui.config) return;
 
+  let effectiveMode: AgentMode = modeOverride ?? ui.currentMode;
   if (
     resolved?.type === "skill" &&
     resolved.skill.mode &&
+    modeOverride === null &&
     resolved.skill.mode !== ui.currentMode
   ) {
     ui.currentMode = resolved.skill.mode;
+    effectiveMode = resolved.skill.mode;
   }
   const outboundPrompt =
     resolved?.type === "skill" ? resolved.expandedPrompt : text;
@@ -624,6 +683,7 @@ async function sendMessage(
   }
   ui.configWarning = false;
   ui.errorBanner = null;
+  lastTurnHadErrorOrAbort = false;
   ui.isProcessing = true;
   ui.thinkingLabel = "Thinking...";
 
@@ -634,7 +694,7 @@ async function sendMessage(
       outboundPrompt,
       displayContent,
       attachments,
-      currentMode: ui.currentMode,
+      currentMode: effectiveMode,
       conversations: convs,
       tokenStats: ui.tokenStats,
       turnActions: ui.turnActions,
@@ -653,7 +713,7 @@ async function sendMessage(
     displayContent,
     attachments,
     config: ui.config,
-    currentMode: ui.currentMode,
+    currentMode: effectiveMode,
     currentTaskId: ui.currentTaskId,
     workingMemory: ui.workingMemory,
     getWorkingMemory: () => ui.workingMemory,
@@ -919,6 +979,26 @@ function buildActions(): AppControllerActions {
       }
       const convs = ui.conversations;
       if (!convs) return;
+      if (convs.list.length >= MAX_CONVERSATIONS) {
+        const victim = findEvictionCandidate(convs);
+        if (victim) {
+          const safeTitle = String(victim.title || "Untitled Chat")
+            .replace(/&/g, "&amp;")
+            .replace(/</g, "&lt;")
+            .replace(/>/g, "&gt;")
+            .replace(/"/g, "&quot;");
+          const syncNote =
+            ui.config?.syncConversations !== false
+              ? " It will also be deleted across synced devices."
+              : "";
+          const confirmed = await getAppHostAdapter().ui.confirm(
+            `Chat Limit Reached (${MAX_CONVERSATIONS})`,
+            `<p>Creating a new chat will delete the least recently used chat: <strong>${safeTitle}</strong>.${syncNote}</p><p>Export your sessions first in Settings if you want to keep a backup.</p>`,
+            "Delete & Create",
+          );
+          if (!confirmed) return;
+        }
+      }
       flushSyncBackup();
       const newConv = createConversation(convs, "New Chat");
       const deletedIds = convs._pendingEvictedIds
@@ -1086,11 +1166,25 @@ function attachToActiveRun(run: HostActiveRun | null | undefined): void {
 }
 
 function scheduleDataChangedRefresh(): void {
-  if (dataChangedTimer) clearTimeout(dataChangedTimer);
+  if (typeof document !== "undefined" && document.hidden) return;
+  const now = Date.now();
+  const elapsed = now - lastDataChangedRefreshAt;
+  if (elapsed >= DATA_CHANGED_THROTTLE_MS) {
+    if (dataChangedTimer) {
+      clearTimeout(dataChangedTimer);
+      dataChangedTimer = null;
+    }
+    lastDataChangedRefreshAt = now;
+    void buildContext();
+    return;
+  }
+  if (dataChangedTimer) return;
   dataChangedTimer = setTimeout(async () => {
     dataChangedTimer = null;
+    if (typeof document !== "undefined" && document.hidden) return;
+    lastDataChangedRefreshAt = Date.now();
     await buildContext();
-  }, 500);
+  }, DATA_CHANGED_THROTTLE_MS - elapsed);
 }
 
 async function handlePersistedDataChangedEvent(): Promise<void> {
@@ -1366,25 +1460,15 @@ async function init(): Promise<void> {
 
   const pendingAction = await consumePendingAction(host);
   if (pendingAction) {
-    if (
-      pendingAction.mode &&
-      (pendingAction.mode === "plan" || pendingAction.mode === "build")
-    ) {
-      ui.currentMode = pendingAction.mode;
-    }
-    if (pendingAction.prompt) {
-      const prefix = pendingAction.taskId
-        ? `[Task ID: ${pendingAction.taskId}]\n`
-        : "";
-      void sendMessage(`${prefix}${pendingAction.prompt}`);
-    } else if (pendingAction.type === "quick_start") {
-      void sendMessage(
-        "Review my tasks for today, check my schedule, and pick the single best next step.",
-      );
-    } else if (pendingAction.type === "unstick" && pendingAction.taskId) {
-      void sendMessage(
-        `Help me get unstuck on task ${pendingAction.taskId}. Pinpoint what is blocking progress and suggest one concrete low-friction first step.`,
-      );
+    if (ui.isProcessing) {
+      queuedPendingAction = pendingAction;
+      showSnack("Turn in progress — queued your action to run next.", "INFO");
+    } else {
+      const prompt = formatPendingActionPrompt(pendingAction);
+      if (prompt) {
+        const safeMode = getSafePendingActionMode(pendingAction);
+        void sendMessage(prompt, null, safeMode);
+      }
     }
   }
 

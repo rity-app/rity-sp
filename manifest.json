@@ -2,7 +2,7 @@
   "name": "Rity",
   "id": "rity-sp",
   "manifestVersion": 1,
-  "version": "2.0.0",
+  "version": "2.0.1",
   "minSupVersion": "20.3.2",
   "description": "Turn notes, PDFs, and images into scheduled tasks with Plan-Diff approval cards, one-click Undo, MCP, and OpenRouter/Gemini/Ollama.",
   "author": "DrKief",

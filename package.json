@@ -1,12 +1,12 @@
 {
   "name": "rity-sp",
-  "version": "2.0.0",
+  "version": "2.0.1",
   "private": true,
   "homepage": "https://github.com/rity-app/rity-sp#readme",
   "bugs": {
     "url": "https://github.com/rity-app/rity-sp/issues"
   },
-  "license": "PolyForm-Internal-Use-1.0.0",
+  "license": "SEE LICENSE IN LICENSE",
   "author": "DrKief",
   "repository": {
     "type": "git",

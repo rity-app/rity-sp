@@ -26,6 +26,7 @@ import type { McpStdioServerConfig, PluginConfig } from "./types.ts";
 
 export {
   createConversation,
+  findEvictionCandidate,
   loadConversations,
   saveConversations,
   saveConversationsSyncBackup,

@@ -103,5 +103,106 @@ export async function revertToolAction(
     await getMemoryAccessor(host).set(undoPayload.previous || "");
     return true;
   }
+  if (undoPayload.type === "delete_created_project" && undoPayload.projectId) {
+    if (typeof host.workspace.deleteProject !== "function") return false;
+    await host.workspace.deleteProject(undoPayload.projectId);
+    return true;
+  }
+  if (
+    undoPayload.type === "restore_project" &&
+    undoPayload.projectId &&
+    undoPayload.snapshot
+  ) {
+    if (typeof host.workspace.updateProject !== "function") return false;
+    await host.workspace.updateProject(
+      undoPayload.projectId,
+      undoPayload.snapshot as Parameters<PluginAPI["updateProject"]>[1],
+    );
+    return true;
+  }
+  if (
+    undoPayload.type === "restore_tag" &&
+    undoPayload.tagId &&
+    undoPayload.snapshot
+  ) {
+    if (typeof host.workspace.updateTag !== "function") return false;
+    await host.workspace.updateTag(
+      undoPayload.tagId,
+      undoPayload.snapshot as Parameters<PluginAPI["updateTag"]>[1],
+    );
+    return true;
+  }
+  if (undoPayload.type === "restore_counter" && undoPayload.counterId) {
+    if (undoPayload.action === "set_today") {
+      if (typeof host.workspace.setSimpleCounterToday === "function") {
+        await host.workspace.setSimpleCounterToday(
+          undoPayload.counterId,
+          undoPayload.value ?? 0,
+        );
+        return true;
+      }
+      if (typeof host.workspace.setCounter === "function") {
+        await host.workspace.setCounter(
+          undoPayload.counterId,
+          undoPayload.value ?? 0,
+        );
+        return true;
+      }
+      return false;
+    }
+    if (undoPayload.action === "set_date") {
+      if (
+        typeof host.workspace.setSimpleCounterDate !== "function" ||
+        !undoPayload.date
+      ) {
+        return false;
+      }
+      await host.workspace.setSimpleCounterDate(
+        undoPayload.counterId,
+        undoPayload.date,
+        undoPayload.value ?? 0,
+      );
+      return true;
+    }
+    if (undoPayload.action === "toggle") {
+      if (typeof host.workspace.toggleSimpleCounter !== "function") {
+        return false;
+      }
+      await host.workspace.toggleSimpleCounter(undoPayload.counterId);
+      return true;
+    }
+    if (undoPayload.action === "meta" && undoPayload.snapshot) {
+      if (typeof host.workspace.updateSimpleCounter !== "function") {
+        return false;
+      }
+      await host.workspace.updateSimpleCounter(
+        undoPayload.counterId,
+        undoPayload.snapshot,
+      );
+      return true;
+    }
+    return false;
+  }
+  if (undoPayload.type === "restore_order" && undoPayload.contextId) {
+    if (typeof host.workspace.reorderTasks !== "function") return false;
+    await host.workspace.reorderTasks(
+      undoPayload.taskIds,
+      undoPayload.contextId,
+      undoPayload.contextType,
+    );
+    return true;
+  }
+  if (
+    undoPayload.type === "restore_repeat_cfg" &&
+    undoPayload.repeatCfgId &&
+    undoPayload.snapshot
+  ) {
+    if (typeof host.workspace.updateTaskRepeatCfg !== "function") return false;
+    await host.workspace.updateTaskRepeatCfg(
+      undoPayload.repeatCfgId,
+      undoPayload.snapshot,
+    );
+    return true;
+  }
   return false;
 }

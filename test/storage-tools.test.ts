@@ -12,6 +12,7 @@ import { createSpHostAdapter } from "../src/host-adapter.ts";
 import { sanitizeUrl } from "../src/markdown.ts";
 import {
   consumePendingAction,
+  findEvictionCandidate,
   loadConfig,
   loadConversations,
   loadMemory,
@@ -22,6 +23,10 @@ import {
   saveMemory,
   sliceMessagesSafely,
 } from "../src/storage.ts";
+import {
+  loadMcpAuthTokens,
+  saveMcpAuthTokens,
+} from "../src/storage/secrets.ts";
 import {
   executeTool,
   READ_ONLY_TOOLS,
@@ -90,8 +95,10 @@ test("sanitizeUrl enforces strict protocol allowlist", () => {
   assert.strictEqual(sanitizeUrl("vbscript:msgbox(1)"), "");
 });
 
-test("saveConfig stores apiKey in setSecret and localStorage, excludes from persistDataSynced, and re-hydrates across secret purges", async () => {
-  const localStore: Record<string, string> = {};
+test("saveConfig stores apiKey in setSecret without writing localStorage, deletes stale plaintext, and falls back only when secret store is missing or throws", async () => {
+  const localStore: Record<string, string> = {
+    "ai-assistant-api-key:openrouter": "stale-plaintext-key",
+  };
   globalThis.localStorage = {
     getItem: (k: string) => localStore[k] || null,
     setItem: (k: string, v: string) => {
@@ -123,22 +130,75 @@ test("saveConfig stores apiKey in setSecret and localStorage, excludes from pers
     model: "google/gemini-3.8-flash",
   });
 
+  // When setSecret succeeds, localStorage is NOT written and stale plaintext is removed.
   assert.strictEqual(secrets["apiKey:openrouter"], "sk-secret-123");
-  assert.strictEqual(
-    localStore["ai-assistant-api-key:openrouter"],
-    "sk-secret-123",
-  );
+  assert.strictEqual(localStore["ai-assistant-api-key:openrouter"], undefined);
   assert.ok(syncedStore.config);
   const parsedSynced = JSON.parse(syncedStore.config);
   assert.strictEqual(parsedSynced.apiKey, undefined);
 
+  // When getSecret is available and returns null, a leftover localStorage entry is NOT resurrected.
   secrets = {};
+  localStore["ai-assistant-api-key:openrouter"] = "leftover-after-uninstall";
+  const loadedAfterPurge = await loadConfig(mockAPI);
+  assert.strictEqual(loadedAfterPurge?.apiKey, "");
+  assert.strictEqual(secrets["apiKey:openrouter"], undefined);
 
-  const loaded = await loadConfig(mockAPI);
-  assert.strictEqual(loaded?.apiKey, "sk-secret-123");
-  assert.strictEqual(loaded?.provider, "openrouter");
-  assert.strictEqual(loaded?.model, "google/gemini-3.8-flash");
-  assert.strictEqual(secrets["apiKey:openrouter"], "sk-secret-123");
+  // When setSecret/getSecret are missing, localStorage fallback saves and loads back.
+  delete localStore["ai-assistant-api-key:openrouter"];
+  const noSecretAPI = {
+    loadSyncedData: async (k = "__default__") => syncedStore[k] ?? null,
+    persistDataSynced: async (str: string, k = "__default__") => {
+      syncedStore[k] = str;
+    },
+    listSyncedDataKeys: async (prefix = "") =>
+      Object.keys(syncedStore).filter((k) => k.startsWith(prefix)),
+  } as unknown as PluginAPI;
+  await saveConfig(noSecretAPI, {
+    provider: "openrouter",
+    apiKey: "sk-fallback-789",
+    model: "google/gemini-3.8-flash",
+  });
+  assert.strictEqual(
+    localStore["ai-assistant-api-key:openrouter"],
+    "sk-fallback-789",
+  );
+  const loadedFallback = await loadConfig(noSecretAPI);
+  assert.strictEqual(loadedFallback?.apiKey, "sk-fallback-789");
+
+  // When setSecret/getSecret throw, localStorage fallback also works.
+  const throwingSecretAPI = {
+    loadSyncedData: async (k = "__default__") => syncedStore[k] ?? null,
+    persistDataSynced: async (str: string, k = "__default__") => {
+      syncedStore[k] = str;
+    },
+    listSyncedDataKeys: async (prefix = "") =>
+      Object.keys(syncedStore).filter((k) => k.startsWith(prefix)),
+    setSecret: async () => {
+      throw new Error("secret store unavailable");
+    },
+    getSecret: async () => {
+      throw new Error("secret store unavailable");
+    },
+  } as unknown as PluginAPI;
+  await saveConfig(throwingSecretAPI, {
+    provider: "openrouter",
+    apiKey: "sk-throwing-000",
+    model: "google/gemini-3.8-flash",
+  });
+  assert.strictEqual(
+    localStore["ai-assistant-api-key:openrouter"],
+    "sk-throwing-000",
+  );
+  const loadedThrowing = await loadConfig(throwingSecretAPI);
+  assert.strictEqual(loadedThrowing?.apiKey, "sk-throwing-000");
+
+  // Once getSecret returns a non-empty value, leftover localStorage copy is removed.
+  secrets = { "apiKey:openrouter": "sk-secret-restored" };
+  localStore["ai-assistant-api-key:openrouter"] = "stale-copy";
+  const loadedRestored = await loadConfig(mockAPI);
+  assert.strictEqual(loadedRestored?.apiKey, "sk-secret-restored");
+  assert.strictEqual(localStore["ai-assistant-api-key:openrouter"], undefined);
 
   // Saving a Google AI Studio key does not overwrite the OpenRouter key
   await saveConfig(mockAPI, {
@@ -146,7 +206,7 @@ test("saveConfig stores apiKey in setSecret and localStorage, excludes from pers
     apiKey: "AIza-google-456",
     model: "gemini-2.5-flash",
   });
-  assert.strictEqual(secrets["apiKey:openrouter"], "sk-secret-123");
+  assert.strictEqual(secrets["apiKey:openrouter"], "sk-secret-restored");
   assert.strictEqual(secrets["apiKey:google"], "AIza-google-456");
 
   // Legacy single apiKey secret must not leak into google or custom providers
@@ -1882,4 +1942,438 @@ test("setMemoryAccessor isolates working memory and restore_memory undo per Host
   assert.strictEqual(revertedA, true);
   assert.strictEqual(memA, "alpha");
   assert.strictEqual(memB, "beta\n- note-B");
+});
+
+test("findEvictionCandidate prefers LRU over last-in-list and spares active chat", () => {
+  const store: ConversationsStore = {
+    activeId: "c_active_oldest",
+    list: [
+      {
+        id: "c_active_oldest",
+        title: "Active Old",
+        updatedAt: 10,
+        messages: [],
+      },
+      { id: "c_middle_lru", title: "LRU", updatedAt: 20, messages: [] },
+      {
+        id: "c_last_recent",
+        title: "Recent Last",
+        updatedAt: 999,
+        messages: [],
+      },
+    ],
+  };
+  assert.strictEqual(findEvictionCandidate(store)?.id, "c_middle_lru");
+
+  // Single conversation falls back to that conversation.
+  const single: ConversationsStore = {
+    activeId: "only",
+    list: [{ id: "only", title: "Only", updatedAt: 10, messages: [] }],
+  };
+  assert.strictEqual(findEvictionCandidate(single)?.id, "only");
+});
+
+test("manage_project create/update, manage_tag update, and reorder_tasks emit reversible undo payloads", async () => {
+  const projects: Array<{
+    id: string;
+    title: string;
+    theme?: { primary?: string };
+    taskIds?: string[];
+  }> = [
+    {
+      id: "p1",
+      title: "Original",
+      theme: { primary: "#111111" },
+      taskIds: ["t1", "t2"],
+    },
+  ];
+  const tags: Array<{
+    id: string;
+    title: string;
+    color?: string | null;
+    icon?: string | null;
+  }> = [{ id: "tag1", title: "Focus", color: "#222222", icon: "star" }];
+  const reorderCalls: Array<{
+    taskIds: string[];
+    contextId: string;
+    contextType: string;
+  }> = [];
+
+  const mockAPI = {
+    getAllProjects: async () =>
+      projects.map((p) => ({
+        ...p,
+        theme: p.theme ? { ...p.theme } : undefined,
+      })),
+    addProject: async (data: {
+      title: string;
+      theme?: { primary?: string };
+    }) => {
+      const id = "p_new";
+      projects.push({
+        id,
+        title: data.title,
+        ...(data.theme ? { theme: data.theme } : {}),
+      });
+      return id;
+    },
+    updateProject: async (
+      id: string,
+      patch: { title?: string; theme?: { primary?: string } },
+    ) => {
+      const p = projects.find((x) => x.id === id);
+      if (p) {
+        if (patch.title !== undefined) p.title = patch.title;
+        if (patch.theme !== undefined) p.theme = { ...patch.theme };
+      }
+    },
+    deleteProject: async (id: string) => {
+      const idx = projects.findIndex((x) => x.id === id);
+      if (idx >= 0) projects.splice(idx, 1);
+    },
+    getAllTags: async () => tags.map((t) => ({ ...t })),
+    updateTag: async (
+      id: string,
+      patch: { title?: string; color?: string | null; icon?: string | null },
+    ) => {
+      const t = tags.find((x) => x.id === id);
+      if (t) {
+        if (patch.title !== undefined) t.title = patch.title;
+        if (patch.color !== undefined) t.color = patch.color;
+        if (patch.icon !== undefined) t.icon = patch.icon;
+      }
+    },
+    getTasks: async () => [],
+    reorderTasks: async (
+      taskIds: string[],
+      contextId: string,
+      contextType: string,
+    ) => {
+      reorderCalls.push({ taskIds, contextId, contextType });
+    },
+  };
+
+  // manage_project create -> undo deletes created project
+  const createRes = await execTool(
+    "manage_project",
+    { action: "create", title: "Temp" },
+    mockAPI,
+    "build",
+    null,
+  );
+  assert.strictEqual(projects.length, 2);
+  assert.strictEqual(
+    await revertToolAction(createRes._undo, mockAPI as unknown as PluginAPI),
+    true,
+  );
+  assert.strictEqual(projects.length, 1);
+
+  // manage_project update -> undo restores title and theme
+  const updProjRes = await execTool(
+    "manage_project",
+    { action: "update", project_id: "p1", title: "Renamed", color: "#ff0000" },
+    mockAPI,
+    "build",
+    null,
+  );
+  assert.strictEqual(projects[0]?.title, "Renamed");
+  assert.strictEqual(
+    await revertToolAction(updProjRes._undo, mockAPI as unknown as PluginAPI),
+    true,
+  );
+  assert.strictEqual(projects[0]?.title, "Original");
+  assert.strictEqual(projects[0]?.theme?.primary, "#111111");
+
+  // manage_tag update -> undo restores title/color/icon
+  const updTagRes = await execTool(
+    "manage_tag",
+    { action: "update", tag_id: "tag1", title: "Deep", color: "#00ff00" },
+    mockAPI,
+    "build",
+    null,
+  );
+  assert.strictEqual(tags[0]?.title, "Deep");
+  assert.strictEqual(
+    await revertToolAction(updTagRes._undo, mockAPI as unknown as PluginAPI),
+    true,
+  );
+  assert.strictEqual(tags[0]?.title, "Focus");
+  assert.strictEqual(tags[0]?.color, "#222222");
+
+  // reorder_tasks -> undo restores previous order
+  const reorderRes = await execTool(
+    "reorder_tasks",
+    { task_ids: ["t2", "t1"], context_id: "p1", context_type: "project" },
+    mockAPI,
+    "build",
+    null,
+  );
+  assert.deepStrictEqual(reorderCalls.at(-1)?.taskIds, ["t2", "t1"]);
+  assert.strictEqual(
+    await revertToolAction(reorderRes._undo, mockAPI as unknown as PluginAPI),
+    true,
+  );
+  assert.deepStrictEqual(reorderCalls.at(-1)?.taskIds, ["t1", "t2"]);
+});
+
+test("saveMcpAuthTokens/loadMcpAuthTokens uses localStorage only as fallback and clears stale entries", async () => {
+  const localKey = "ai-assistant-mcp-tokens";
+  const localStore: Record<string, string> = {
+    [localKey]: JSON.stringify({ "https://stale.example": "old-token" }),
+  };
+  const prevLocalStorage = globalThis.localStorage;
+  globalThis.localStorage = {
+    getItem: (k: string) => localStore[k] ?? null,
+    setItem: (k: string, v: string) => {
+      localStore[k] = v;
+    },
+    removeItem: (k: string) => {
+      delete localStore[k];
+    },
+    clear: () => {},
+    key: () => null,
+    length: 0,
+  } as Storage;
+
+  try {
+    const secrets: Record<string, string> = {};
+    const mockAPI = {
+      setSecret: async (k: string, v: string) => {
+        secrets[k] = v;
+      },
+      getSecret: async (k: string) => secrets[k] ?? null,
+    } as unknown as PluginAPI;
+
+    await saveMcpAuthTokens(mockAPI, { "https://mcp.example": "tok-123" });
+    assert.strictEqual(
+      secrets.mcpAuthTokens,
+      JSON.stringify({ "https://mcp.example": "tok-123" }),
+    );
+    assert.strictEqual(localStore[localKey], undefined);
+
+    // Clearing without deleteSecret falls back to setSecret(key, "").
+    await saveMcpAuthTokens(mockAPI, {});
+    assert.strictEqual(secrets.mcpAuthTokens, "");
+    assert.strictEqual(localStore[localKey], undefined);
+
+    // When getSecret returns null, leftover localStorage is NOT resurrected.
+    delete secrets.mcpAuthTokens;
+    localStore[localKey] = JSON.stringify({ "https://ghost.example": "ghost" });
+    assert.deepStrictEqual(await loadMcpAuthTokens(mockAPI), {});
+
+    // When getSecret returns a value, stale localStorage copy is removed.
+    secrets.mcpAuthTokens = JSON.stringify({ "https://live.example": "live" });
+    assert.deepStrictEqual(await loadMcpAuthTokens(mockAPI), {
+      "https://live.example": "live",
+    });
+    assert.strictEqual(localStore[localKey], undefined);
+
+    // When setSecret/getSecret throw, localStorage fallback saves and loads.
+    const throwingAPI = {
+      setSecret: async () => {
+        throw new Error("boom");
+      },
+      getSecret: async () => {
+        throw new Error("boom");
+      },
+    } as unknown as PluginAPI;
+    await saveMcpAuthTokens(throwingAPI, { "https://fb.example": "fb-tok" });
+    assert.strictEqual(
+      localStore[localKey],
+      JSON.stringify({ "https://fb.example": "fb-tok" }),
+    );
+    assert.deepStrictEqual(await loadMcpAuthTokens(throwingAPI), {
+      "https://fb.example": "fb-tok",
+    });
+  } finally {
+    globalThis.localStorage = prevLocalStorage;
+  }
+});
+
+test("update_counter and manage_repeating_task emit and revert undo payloads", async () => {
+  const today = getLocalTodayStr();
+  const counterState: {
+    id: string;
+    title: string;
+    isEnabled: boolean;
+    countOnDay: Record<string, number>;
+    toggled: boolean;
+  } = {
+    id: "c1",
+    title: "Water",
+    isEnabled: true,
+    countOnDay: { [today]: 2, "2026-01-01": 5 },
+    toggled: false,
+  };
+  const repeatCfg: Record<string, unknown> = {
+    id: "rc1",
+    repeatCycle: "DAILY",
+    repeatEvery: 1,
+    startTime: "09:00",
+  };
+
+  const mockAPI = {
+    getAllSimpleCounters: async () => [
+      {
+        ...counterState,
+        countOnDay: { ...counterState.countOnDay },
+      },
+    ],
+    setSimpleCounterToday: async (_id: string, val: number) => {
+      counterState.countOnDay[today] = val;
+    },
+    setSimpleCounterDate: async (_id: string, date: string, val: number) => {
+      counterState.countOnDay[date] = val;
+    },
+    incrementCounter: async (_id: string, delta = 1) => {
+      const next = (counterState.countOnDay[today] ?? 0) + delta;
+      counterState.countOnDay[today] = next;
+      return next;
+    },
+    decrementCounter: async (_id: string, delta = 1) => {
+      const next = (counterState.countOnDay[today] ?? 0) - delta;
+      counterState.countOnDay[today] = next;
+      return next;
+    },
+    toggleSimpleCounter: async () => {
+      counterState.toggled = !counterState.toggled;
+    },
+    updateSimpleCounter: async (
+      _id: string,
+      patch: Record<string, unknown>,
+    ) => {
+      if (typeof patch.title === "string") counterState.title = patch.title;
+      if (typeof patch.isEnabled === "boolean") {
+        counterState.isEnabled = patch.isEnabled;
+      }
+    },
+    getAppState: async () => ({
+      taskRepeatCfgs: { entities: { rc1: { ...repeatCfg } } },
+    }),
+    updateTaskRepeatCfg: async (
+      _id: string,
+      patch: Record<string, unknown>,
+    ) => {
+      Object.assign(repeatCfg, patch);
+    },
+  };
+
+  // set_today
+  const setTodayRes = await execTool(
+    "update_counter",
+    { counter_id: "c1", action: "set_today", value: 9 },
+    mockAPI,
+    "build",
+    null,
+  );
+  assert.strictEqual(counterState.countOnDay[today], 9);
+  assert.strictEqual(
+    await revertToolAction(setTodayRes._undo, mockAPI as unknown as PluginAPI),
+    true,
+  );
+  assert.strictEqual(counterState.countOnDay[today], 2);
+
+  // set_date
+  const setDateRes = await execTool(
+    "update_counter",
+    { counter_id: "c1", action: "set_date", date: "2026-01-01", value: 1 },
+    mockAPI,
+    "build",
+    null,
+  );
+  assert.strictEqual(counterState.countOnDay["2026-01-01"], 1);
+  assert.strictEqual(
+    await revertToolAction(setDateRes._undo, mockAPI as unknown as PluginAPI),
+    true,
+  );
+  assert.strictEqual(counterState.countOnDay["2026-01-01"], 5);
+
+  // increment
+  const incRes = await execTool(
+    "update_counter",
+    { counter_id: "c1", action: "increment", value: 3 },
+    mockAPI,
+    "build",
+    null,
+  );
+  assert.strictEqual(counterState.countOnDay[today], 5);
+  assert.strictEqual(
+    await revertToolAction(incRes._undo, mockAPI as unknown as PluginAPI),
+    true,
+  );
+  assert.strictEqual(counterState.countOnDay[today], 2);
+
+  // decrement
+  const decRes = await execTool(
+    "update_counter",
+    { counter_id: "c1", action: "decrement", value: 1 },
+    mockAPI,
+    "build",
+    null,
+  );
+  assert.strictEqual(counterState.countOnDay[today], 1);
+  assert.strictEqual(
+    await revertToolAction(decRes._undo, mockAPI as unknown as PluginAPI),
+    true,
+  );
+  assert.strictEqual(counterState.countOnDay[today], 2);
+
+  // toggle
+  const togRes = await execTool(
+    "update_counter",
+    { counter_id: "c1", action: "toggle" },
+    mockAPI,
+    "build",
+    null,
+  );
+  assert.strictEqual(counterState.toggled, true);
+  assert.strictEqual(
+    await revertToolAction(togRes._undo, mockAPI as unknown as PluginAPI),
+    true,
+  );
+  assert.strictEqual(counterState.toggled, false);
+
+  // update_meta
+  const metaRes = await execTool(
+    "update_counter",
+    {
+      counter_id: "c1",
+      action: "update_meta",
+      title: "Hydration",
+      is_enabled: false,
+    },
+    mockAPI,
+    "build",
+    null,
+  );
+  assert.strictEqual(counterState.title, "Hydration");
+  assert.strictEqual(counterState.isEnabled, false);
+  assert.strictEqual(
+    await revertToolAction(metaRes._undo, mockAPI as unknown as PluginAPI),
+    true,
+  );
+  assert.strictEqual(counterState.title, "Water");
+  assert.strictEqual(counterState.isEnabled, true);
+
+  // manage_repeating_task update
+  const repeatRes = await execTool(
+    "manage_repeating_task",
+    {
+      action: "update",
+      repeat_cfg_id: "rc1",
+      repeat_cycle: "WEEKLY",
+      repeat_every: 2,
+    },
+    mockAPI,
+    "build",
+    null,
+  );
+  assert.strictEqual(repeatCfg.repeatCycle, "WEEKLY");
+  assert.strictEqual(repeatCfg.repeatEvery, 2);
+  assert.strictEqual(
+    await revertToolAction(repeatRes._undo, mockAPI as unknown as PluginAPI),
+    true,
+  );
+  assert.strictEqual(repeatCfg.repeatCycle, "DAILY");
+  assert.strictEqual(repeatCfg.repeatEvery, 1);
 });

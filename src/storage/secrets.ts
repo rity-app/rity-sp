@@ -14,16 +14,30 @@ export async function loadProviderApiKey(
   const secretKey = getProviderSecretKey(provider);
   const localKey = `ai-assistant-api-key:${provider}`;
   let apiKey: string | null = null;
+  let secretStoreFailedOrMissing = true;
 
   if (pluginAPI && typeof pluginAPI.getSecret === "function") {
+    secretStoreFailedOrMissing = false;
     try {
       apiKey = await pluginAPI.getSecret(secretKey);
     } catch (e) {
+      secretStoreFailedOrMissing = true;
       recordDiagnosticError("storage:getSecret", e);
     }
   }
 
-  if (!apiKey && typeof localStorage !== "undefined") {
+  if (apiKey) {
+    if (typeof localStorage !== "undefined") {
+      try {
+        localStorage.removeItem(localKey);
+      } catch (e) {
+        recordDiagnosticError("storage:removeLocalApiKey", e);
+      }
+    }
+    return apiKey;
+  }
+
+  if (secretStoreFailedOrMissing && typeof localStorage !== "undefined") {
     try {
       apiKey = localStorage.getItem(localKey);
     } catch (e) {
@@ -32,14 +46,21 @@ export async function loadProviderApiKey(
   }
 
   if (!apiKey && allowLegacyFallback) {
+    let legacySecretStoreFailedOrMissing = true;
     if (pluginAPI && typeof pluginAPI.getSecret === "function") {
+      legacySecretStoreFailedOrMissing = false;
       try {
         apiKey = await pluginAPI.getSecret(SECRET_API_KEY);
       } catch (e) {
+        legacySecretStoreFailedOrMissing = true;
         recordDiagnosticError("storage:getLegacySecret", e);
       }
     }
-    if (!apiKey && typeof localStorage !== "undefined") {
+    if (
+      !apiKey &&
+      legacySecretStoreFailedOrMissing &&
+      typeof localStorage !== "undefined"
+    ) {
       try {
         apiKey = localStorage.getItem("ai-assistant-api-key");
       } catch (e) {
@@ -62,6 +83,7 @@ export async function saveProviderApiKey(
   const secretKey = getProviderSecretKey(provider);
   const localKey = `ai-assistant-api-key:${provider}`;
   const clean = apiKey || "";
+  let savedInSecretStore = false;
 
   if (pluginAPI && typeof pluginAPI.setSecret === "function") {
     try {
@@ -69,7 +91,10 @@ export async function saveProviderApiKey(
         await pluginAPI.setSecret(secretKey, clean);
       } else if (typeof pluginAPI.deleteSecret === "function") {
         await pluginAPI.deleteSecret(secretKey);
+      } else {
+        await pluginAPI.setSecret(secretKey, "");
       }
+      savedInSecretStore = true;
     } catch (e) {
       recordDiagnosticError("storage:setSecret", e);
     }
@@ -77,10 +102,10 @@ export async function saveProviderApiKey(
 
   if (typeof localStorage !== "undefined") {
     try {
-      if (clean) {
-        localStorage.setItem(localKey, clean);
-      } else {
+      if (!clean || savedInSecretStore) {
         localStorage.removeItem(localKey);
+      } else {
+        localStorage.setItem(localKey, clean);
       }
     } catch (e) {
       recordDiagnosticError("storage:saveLocalApiKey", e);
@@ -92,14 +117,28 @@ export async function loadMcpAuthTokens(
   pluginAPI: Partial<StoragePluginAPI> | null | undefined,
 ): Promise<Record<string, string>> {
   let raw: string | null = null;
+  let secretStoreFailedOrMissing = true;
   if (pluginAPI && typeof pluginAPI.getSecret === "function") {
+    secretStoreFailedOrMissing = false;
     try {
       raw = (await pluginAPI.getSecret(MCP_TOKENS_SECRET_KEY)) || null;
     } catch (e) {
+      secretStoreFailedOrMissing = true;
       recordDiagnosticError("storage:getMcpTokens", e);
     }
   }
-  if (!raw && typeof localStorage !== "undefined") {
+  if (raw) {
+    if (typeof localStorage !== "undefined") {
+      try {
+        localStorage.removeItem(MCP_TOKENS_LOCAL_KEY);
+      } catch (e) {
+        recordDiagnosticError("storage:removeLocalMcpTokens", e);
+      }
+    }
+  } else if (
+    secretStoreFailedOrMissing &&
+    typeof localStorage !== "undefined"
+  ) {
     try {
       raw = localStorage.getItem(MCP_TOKENS_LOCAL_KEY);
     } catch (e) {
@@ -139,6 +178,7 @@ export async function saveMcpAuthTokens(
   }
   const hasEntries = Object.keys(clean).length > 0;
   const serialized = hasEntries ? JSON.stringify(clean) : "";
+  let savedInSecretStore = false;
 
   if (pluginAPI && typeof pluginAPI.setSecret === "function") {
     try {
@@ -146,7 +186,10 @@ export async function saveMcpAuthTokens(
         await pluginAPI.setSecret(MCP_TOKENS_SECRET_KEY, serialized);
       } else if (typeof pluginAPI.deleteSecret === "function") {
         await pluginAPI.deleteSecret(MCP_TOKENS_SECRET_KEY);
+      } else {
+        await pluginAPI.setSecret(MCP_TOKENS_SECRET_KEY, "");
       }
+      savedInSecretStore = true;
     } catch (e) {
       recordDiagnosticError("storage:setMcpTokens", e);
     }
@@ -154,10 +197,10 @@ export async function saveMcpAuthTokens(
 
   if (typeof localStorage !== "undefined") {
     try {
-      if (hasEntries) {
-        localStorage.setItem(MCP_TOKENS_LOCAL_KEY, serialized);
-      } else {
+      if (!hasEntries || savedInSecretStore) {
         localStorage.removeItem(MCP_TOKENS_LOCAL_KEY);
+      } else {
+        localStorage.setItem(MCP_TOKENS_LOCAL_KEY, serialized);
       }
     } catch (e) {
       recordDiagnosticError("storage:saveLocalMcpTokens", e);

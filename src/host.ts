@@ -528,7 +528,6 @@ export function registerHostFeatures(): void {
         try {
           await queuePendingAction(getHostAdapter(), {
             taskId,
-            mode: "build",
             prompt:
               "Break down this task into 3 to 5 concrete, actionable subtasks with estimated durations.",
           });

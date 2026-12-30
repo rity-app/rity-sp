@@ -4,7 +4,7 @@ import {
   stripAttachmentsForStorage,
 } from "./attachments.ts";
 import { MAX_CONVERSATIONS, MAX_MESSAGES } from "./config.ts";
-import { sliceMessagesSafely } from "./storage.ts";
+import { findEvictionCandidate, sliceMessagesSafely } from "./storage.ts";
 import type {
   ActionProposal,
   Attachment,
@@ -700,8 +700,22 @@ export function mergeImportedConversations(
   result.added = incoming.length;
 
   while (conversations.list.length > max) {
-    const evicted = conversations.list.pop();
-    if (evicted?.id && existingIds.has(evicted.id)) {
+    // Prefer evicting existing conversations before freshly imported ones.
+    const existingCandidates = conversations.list.filter((c) =>
+      existingIds.has(c.id),
+    );
+    const evicted =
+      existingCandidates.length > 0
+        ? findEvictionCandidate({
+            activeId: conversations.activeId,
+            list: existingCandidates,
+          })
+        : findEvictionCandidate(conversations);
+    if (!evicted) break;
+    const idx = conversations.list.indexOf(evicted);
+    if (idx < 0) break;
+    conversations.list.splice(idx, 1);
+    if (evicted.id && existingIds.has(evicted.id)) {
       result.evictedIds.push(evicted.id);
     }
   }

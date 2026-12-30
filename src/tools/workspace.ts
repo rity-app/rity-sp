@@ -242,12 +242,16 @@ export const WORKSPACE_TOOL_HANDLERS: Record<string, ToolHandler> = {
       const title = toStr(args.title);
       const pdata: Record<string, unknown> = { title };
       if (args.color) pdata.theme = { primary: toStr(args.color) };
+      const projectId = await host.workspace.addProject(
+        pdata as Parameters<PluginAPI["addProject"]>[0],
+      );
       return {
         success: true,
-        project_id: await host.workspace.addProject(
-          pdata as Parameters<PluginAPI["addProject"]>[0],
-        ),
+        project_id: projectId,
         _targetTitle: title,
+        ...(typeof host.workspace.deleteProject === "function" && projectId
+          ? { _undo: { type: "delete_created_project" as const, projectId } }
+          : {}),
       };
     }
     if (args.action === "update") {
@@ -260,6 +264,31 @@ export const WORKSPACE_TOOL_HANDLERS: Record<string, ToolHandler> = {
         };
       }
       const projectId = toStr(args.project_id);
+      let prevSnapshot: Record<string, unknown> | null = null;
+      if (typeof host.workspace.getAllProjects === "function") {
+        try {
+          const allProjects = await host.workspace.getAllProjects();
+          const existing = allProjects.find((p) => p.id === projectId) as
+            | (Record<string, unknown> & {
+                id: string;
+                title?: string;
+                theme?: { primary?: string };
+              })
+            | undefined;
+          if (existing) {
+            prevSnapshot = {};
+            if (args.title !== undefined) {
+              prevSnapshot.title = existing.title ?? "";
+            }
+            if (typeof args.color === "string" && args.color.trim()) {
+              prevSnapshot.theme = existing.theme?.primary
+                ? { ...existing.theme }
+                : {};
+            }
+            if (Object.keys(prevSnapshot).length === 0) prevSnapshot = null;
+          }
+        } catch {}
+      }
       const up: Record<string, unknown> = {};
       if (args.title !== undefined) up.title = toStr(args.title);
       if (typeof args.color === "string" && args.color.trim()) {
@@ -272,6 +301,15 @@ export const WORKSPACE_TOOL_HANDLERS: Record<string, ToolHandler> = {
       return {
         success: true,
         _targetTitle: toStr(args.title) || projectId,
+        ...(prevSnapshot
+          ? {
+              _undo: {
+                type: "restore_project" as const,
+                projectId,
+                snapshot: prevSnapshot,
+              },
+            }
+          : {}),
       };
     }
     if (args.action === "delete") {
@@ -332,6 +370,33 @@ export const WORKSPACE_TOOL_HANDLERS: Record<string, ToolHandler> = {
         };
       }
       const tagId = toStr(args.tag_id);
+      let prevSnapshot: Record<string, unknown> | null = null;
+      if (typeof host.workspace.getAllTags === "function") {
+        try {
+          const allTags = await host.workspace.getAllTags();
+          const existing = allTags.find((t) => t.id === tagId) as
+            | (Record<string, unknown> & {
+                id: string;
+                title?: string;
+                color?: string | null;
+                icon?: string | null;
+              })
+            | undefined;
+          if (existing) {
+            prevSnapshot = {};
+            if (args.title !== undefined) {
+              prevSnapshot.title = existing.title ?? "";
+            }
+            if (args.color !== undefined) {
+              prevSnapshot.color = existing.color ?? null;
+            }
+            if (args.icon !== undefined) {
+              prevSnapshot.icon = existing.icon ?? null;
+            }
+            if (Object.keys(prevSnapshot).length === 0) prevSnapshot = null;
+          }
+        } catch {}
+      }
       const tu: Record<string, unknown> = {};
       if (args.title !== undefined) tu.title = toStr(args.title);
       if (args.color !== undefined) tu.color = toStr(args.color);
@@ -343,6 +408,15 @@ export const WORKSPACE_TOOL_HANDLERS: Record<string, ToolHandler> = {
       return {
         success: true,
         _targetTitle: toStr(args.title) || tagId,
+        ...(prevSnapshot
+          ? {
+              _undo: {
+                type: "restore_tag" as const,
+                tagId,
+                snapshot: prevSnapshot,
+              },
+            }
+          : {}),
       };
     }
     return { error: "action must be 'create' or 'update'." };
@@ -763,8 +837,43 @@ export const WORKSPACE_TOOL_HANDLERS: Record<string, ToolHandler> = {
       }
       const updates = buildRepeatSchedule(args);
       const cfgId = toStr(args.repeat_cfg_id);
+      let prevSnapshot: Record<string, unknown> | null = null;
+      if (
+        Object.keys(updates).length > 0 &&
+        typeof host.workspace.getAppState === "function"
+      ) {
+        try {
+          const appState = await host.workspace.getAppState();
+          const cfgs = appState?.taskRepeatCfgs as
+            | { entities?: Record<string, Record<string, unknown>> }
+            | undefined;
+          const existing = cfgs?.entities?.[cfgId];
+          if (existing) {
+            prevSnapshot = {};
+            for (const key of Object.keys(updates)) {
+              if (key in existing) {
+                prevSnapshot[key] = existing[key];
+              } else {
+                prevSnapshot[key] = null;
+              }
+            }
+          }
+        } catch {}
+      }
       await host.workspace.updateTaskRepeatCfg(cfgId, updates);
-      return { success: true, _targetTitle: cfgId };
+      return {
+        success: true,
+        _targetTitle: cfgId,
+        ...(prevSnapshot && Object.keys(prevSnapshot).length > 0
+          ? {
+              _undo: {
+                type: "restore_repeat_cfg" as const,
+                repeatCfgId: cfgId,
+                snapshot: prevSnapshot,
+              },
+            }
+          : {}),
+      };
     }
     return { error: "action must be 'create' or 'update'." };
   },
@@ -830,8 +939,45 @@ export const WORKSPACE_TOOL_HANDLERS: Record<string, ToolHandler> = {
   async update_counter(args, host) {
     const cid = toStr(args.counter_id);
     const numVal = args.value !== undefined ? Number(args.value) : undefined;
+    const findExistingCounter = async (): Promise<Record<
+      string,
+      unknown
+    > | null> => {
+      try {
+        if (typeof host.workspace.getAllSimpleCounters === "function") {
+          const all = await host.workspace.getAllSimpleCounters();
+          const found = all?.find((c) => c.id === cid);
+          if (found) return found;
+        }
+        if (typeof host.workspace.getAppState === "function") {
+          const appState = await host.workspace.getAppState();
+          const rawCounters = appState?.simpleCounters as
+            | Record<string, unknown>
+            | unknown[]
+            | undefined;
+          if (Array.isArray(rawCounters)) {
+            const found = (rawCounters as Array<Record<string, unknown>>).find(
+              (c) => c.id === cid,
+            );
+            if (found) return found;
+          } else if (rawCounters && typeof rawCounters === "object") {
+            const entities = rawCounters.entities as
+              | Record<string, Record<string, unknown>>
+              | undefined;
+            if (entities?.[cid]) return entities[cid];
+          }
+        }
+      } catch {}
+      return null;
+    };
+    const existing = await findExistingCounter();
+    const existingCountOnDay =
+      (existing?.countOnDay as Record<string, number> | undefined) ?? undefined;
+    const today = getLocalTodayStr();
+
     switch (args.action) {
-      case "set_today":
+      case "set_today": {
+        const prevVal = existingCountOnDay?.[today];
         if (typeof host.workspace.setSimpleCounterToday === "function") {
           await host.workspace.setSimpleCounterToday(cid, numVal ?? 0);
         } else if (typeof host.workspace.setCounter === "function") {
@@ -842,53 +988,142 @@ export const WORKSPACE_TOOL_HANDLERS: Record<string, ToolHandler> = {
         return {
           success: true,
           _targetTitle: `${cid} = ${numVal ?? 0}`,
+          ...(existing
+            ? {
+                _undo: {
+                  type: "restore_counter" as const,
+                  counterId: cid,
+                  action: "set_today" as const,
+                  value: typeof prevVal === "number" ? prevVal : 0,
+                },
+              }
+            : {}),
         };
+      }
 
       case "set_date": {
         if (typeof host.workspace.setSimpleCounterDate !== "function") {
           return { error: "setSimpleCounterDate not supported" };
         }
-        const targetDate = toStr(args.date, getLocalTodayStr());
+        const targetDate = toStr(args.date, today);
+        const prevVal = existingCountOnDay?.[targetDate];
         await host.workspace.setSimpleCounterDate(cid, targetDate, numVal ?? 0);
-        return { success: true, _targetTitle: `${cid} (${targetDate})` };
+        return {
+          success: true,
+          _targetTitle: `${cid} (${targetDate})`,
+          ...(existing
+            ? {
+                _undo: {
+                  type: "restore_counter" as const,
+                  counterId: cid,
+                  action: "set_date" as const,
+                  date: targetDate,
+                  value: typeof prevVal === "number" ? prevVal : 0,
+                },
+              }
+            : {}),
+        };
       }
 
-      case "increment":
+      case "increment": {
         if (typeof host.workspace.incrementCounter !== "function") {
           return { error: "incrementCounter not supported" };
         }
+        const prevVal = existingCountOnDay?.[today];
+        const nextVal = await host.workspace.incrementCounter(cid, numVal ?? 1);
         return {
           success: true,
-          value: await host.workspace.incrementCounter(cid, numVal ?? 1),
+          value: nextVal,
           _targetTitle: cid,
+          ...(existing
+            ? {
+                _undo: {
+                  type: "restore_counter" as const,
+                  counterId: cid,
+                  action: "set_today" as const,
+                  value:
+                    typeof prevVal === "number"
+                      ? prevVal
+                      : Math.max(0, nextVal - (numVal ?? 1)),
+                },
+              }
+            : {}),
         };
+      }
 
-      case "decrement":
+      case "decrement": {
         if (typeof host.workspace.decrementCounter !== "function") {
           return { error: "decrementCounter not supported" };
         }
+        const prevVal = existingCountOnDay?.[today];
+        const nextVal = await host.workspace.decrementCounter(cid, numVal ?? 1);
         return {
           success: true,
-          value: await host.workspace.decrementCounter(cid, numVal ?? 1),
+          value: nextVal,
           _targetTitle: cid,
+          ...(existing
+            ? {
+                _undo: {
+                  type: "restore_counter" as const,
+                  counterId: cid,
+                  action: "set_today" as const,
+                  value:
+                    typeof prevVal === "number"
+                      ? prevVal
+                      : nextVal + (numVal ?? 1),
+                },
+              }
+            : {}),
         };
+      }
 
-      case "toggle":
+      case "toggle": {
         if (typeof host.workspace.toggleSimpleCounter !== "function") {
           return { error: "toggleSimpleCounter not supported" };
         }
         await host.workspace.toggleSimpleCounter(cid);
-        return { success: true, _targetTitle: cid };
+        return {
+          success: true,
+          _targetTitle: cid,
+          _undo: {
+            type: "restore_counter" as const,
+            counterId: cid,
+            action: "toggle" as const,
+          },
+        };
+      }
 
       case "update_meta": {
         if (typeof host.workspace.updateSimpleCounter !== "function") {
           return { error: "updateSimpleCounter not supported" };
         }
+        const prevSnapshot: Record<string, unknown> = {};
+        if (existing) {
+          if (args.title !== undefined) {
+            prevSnapshot.title = existing.title ?? "";
+          }
+          if (args.is_enabled !== undefined) {
+            prevSnapshot.isEnabled = Boolean(existing.isEnabled);
+          }
+        }
         const patch: Record<string, unknown> = {};
         if (args.title !== undefined) patch.title = args.title;
         if (args.is_enabled !== undefined) patch.isEnabled = args.is_enabled;
         await host.workspace.updateSimpleCounter(cid, patch);
-        return { success: true, _targetTitle: toStr(args.title) || cid };
+        return {
+          success: true,
+          _targetTitle: toStr(args.title) || cid,
+          ...(Object.keys(prevSnapshot).length > 0
+            ? {
+                _undo: {
+                  type: "restore_counter" as const,
+                  counterId: cid,
+                  action: "meta" as const,
+                  snapshot: prevSnapshot,
+                },
+              }
+            : {}),
+        };
       }
 
       default:
