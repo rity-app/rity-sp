@@ -58,7 +58,7 @@ const MAX_DATA_KEYS = 30;
 const MAX_DATA_ARRAY = 20;
 
 const SENSITIVE_KEY_RE =
-  /^(api[-_]?key|authorization|bearer|token|secret|password|cookie|x-goog-api-key|mcpauthtokens)$/i;
+  /^(api[-_]?key|api[-_]?token|authorization|proxy[-_]?authorization|bearer|token|access[-_]?token|refresh[-_]?token|id[-_]?token|auth[-_]?token|mcp[-_]?token|secret|client[-_]?secret|private[-_]?key|password|cookie|set[-_]?cookie|x[-_]?api[-_]?key|x[-_]?goog[-_]?api[-_]?key|mcpauthtokens|headers)$/i;
 
 let currentOrigin: LogOrigin = "iframe";
 let nextLogId = 1;
@@ -126,19 +126,24 @@ export function redactSensitiveText(
         ? input
         : typeof input === "number" || typeof input === "boolean"
           ? String(input)
-          : "";
+          : input &&
+              typeof input === "object" &&
+              "message" in input &&
+              typeof (input as { message?: unknown }).message === "string"
+            ? (input as { message: string }).message
+            : "";
   const redacted = (rawMsg || "")
     .replace(/Bearer\s+\S+/gi, "Bearer [REDACTED]")
     .replace(
-      /(x-goog-api-key|authorization)(["']?\s*[:=]\s*["']?)[^\s"',}]+/gi,
+      /(x-goog-api-key|x-api-key|api-key|proxy-authorization|authorization)(["']?\s*[:=]\s*["']?)[^\s"',}]+/gi,
       "$1$2[REDACTED]",
     )
     .replace(
-      /\b(sk-or-v1-[a-zA-Z0-9_-]{8,}|sk-or-[a-zA-Z0-9_-]{8,}|sk-[a-zA-Z0-9_-]{8,}|AIza[0-9A-Za-z_-]{10,})\b/g,
+      /\b(sk-or-v1-[a-zA-Z0-9_-]{8,}|sk-or-[a-zA-Z0-9_-]{8,}|sk-[a-zA-Z0-9_-]{8,}|AIza[0-9A-Za-z_-]{10,}|gsk_[a-zA-Z0-9_-]{10,}|xai-[a-zA-Z0-9_-]{10,}|nvapi-[a-zA-Z0-9_-]{10,})\b/g,
       "[REDACTED]",
     )
     .replace(
-      /([?&](?:key|token|api[_-]?key|secret)=)[^&\s]+/gi,
+      /([?&](?:key|token|access[_-]?token|api[_-]?key|apikey|auth|secret|x-goog-api-key)=)[^&\s]+/gi,
       "$1[REDACTED]",
     );
   return redacted.length > maxLen ? `${redacted.slice(0, maxLen)}…` : redacted;
@@ -167,7 +172,11 @@ function isSafeFingerprintObject(val: unknown): boolean {
   );
 }
 
-function redactValue(value: unknown, depth: number): unknown {
+function redactValue(
+  value: unknown,
+  depth: number,
+  seen: WeakSet<object>,
+): unknown {
   if (
     value === null ||
     value === undefined ||
@@ -188,25 +197,31 @@ function redactValue(value: unknown, depth: number): unknown {
   if (depth >= MAX_DATA_DEPTH) {
     return "[Truncated]";
   }
-  if (Array.isArray(value)) {
-    return value
-      .slice(0, MAX_DATA_ARRAY)
-      .map((item) => redactValue(item, depth + 1));
-  }
   if (typeof value === "object") {
-    const out: Record<string, unknown> = {};
-    const entries = Object.entries(value as Record<string, unknown>).slice(
-      0,
-      MAX_DATA_KEYS,
-    );
-    for (const [k, v] of entries) {
-      if (SENSITIVE_KEY_RE.test(k) && !isSafeFingerprintObject(v)) {
-        out[k] = "[REDACTED]";
-      } else {
-        out[k] = redactValue(v, depth + 1);
+    if (seen.has(value)) return "[Circular]";
+    seen.add(value);
+    try {
+      if (Array.isArray(value)) {
+        return value
+          .slice(0, MAX_DATA_ARRAY)
+          .map((item) => redactValue(item, depth + 1, seen));
       }
+      const out: Record<string, unknown> = {};
+      const entries = Object.entries(value as Record<string, unknown>).slice(
+        0,
+        MAX_DATA_KEYS,
+      );
+      for (const [k, v] of entries) {
+        if (SENSITIVE_KEY_RE.test(k) && !isSafeFingerprintObject(v)) {
+          out[k] = "[REDACTED]";
+        } else {
+          out[k] = redactValue(v, depth + 1, seen);
+        }
+      }
+      return out;
+    } finally {
+      seen.delete(value);
     }
-    return out;
   }
   if (typeof value === "bigint" || typeof value === "symbol") {
     return value.toString();
@@ -221,7 +236,7 @@ function redactData(
   data: Record<string, unknown> | undefined,
 ): Record<string, unknown> | undefined {
   if (!data || typeof data !== "object") return undefined;
-  return redactValue(data, 0) as Record<string, unknown>;
+  return redactValue(data, 0, new WeakSet<object>()) as Record<string, unknown>;
 }
 
 function pushBounded<T>(arr: T[], item: T, max: number): void {
@@ -250,7 +265,11 @@ export function logDiagnostic(
   const safeMsg =
     redactSensitiveText(message, MAX_MSG_LEN) ||
     (level === "error" ? "Unknown error" : "");
-  const safeData = redactData(data);
+  const enrichedData =
+    message instanceof Error && message.name && message.name !== "Error"
+      ? { errorName: message.name, ...data }
+      : data;
+  const safeData = redactData(enrichedData);
   const entry: DiagnosticLogEntry = {
     id: nextLogId++,
     ts: new Date().toISOString(),
@@ -282,8 +301,23 @@ export function recordDiagnosticError(
   logDiagnostic("error", source, message, data);
 }
 
-function entryDedupeKey(entry: DiagnosticLogEntry): string {
-  return `${entry.origin}|${entry.id}|${entry.ts}|${entry.source}`;
+function entryDedupeKey(
+  origin: LogOrigin,
+  id: number | undefined,
+  ts: string,
+  source: string,
+): string {
+  return `${origin}|${id ?? ""}|${ts}|${source}`;
+}
+
+function compareLogEntries(
+  a: DiagnosticLogEntry,
+  b: DiagnosticLogEntry,
+): number {
+  const byTs = a.ts.localeCompare(b.ts);
+  if (byTs !== 0) return byTs;
+  if (a.origin === b.origin) return a.id - b.id;
+  return a.origin.localeCompare(b.origin);
 }
 
 export function ingestHostDiagnosticLogs(
@@ -292,7 +326,11 @@ export function ingestHostDiagnosticLogs(
   if (!Array.isArray(entries) || entries.length === 0) return;
   for (const raw of entries) {
     if (!raw || typeof raw !== "object") continue;
-    const key = entryDedupeKey(raw);
+    const normOrigin: LogOrigin = "host";
+    const normId = typeof raw.id === "number" ? raw.id : undefined;
+    const normTs = typeof raw.ts === "string" ? raw.ts : "";
+    const normSource = typeof raw.source === "string" ? raw.source : "host";
+    const key = entryDedupeKey(normOrigin, normId, normTs, normSource);
     if (ingestedHostKeys.has(key)) continue;
     ingestedHostKeys.add(key);
     if (ingestedHostKeys.size > MAX_LOG_ENTRIES * 4) {
@@ -301,8 +339,8 @@ export function ingestHostDiagnosticLogs(
     }
     const safeData = redactData(raw.data);
     const entry: DiagnosticLogEntry = {
-      id: typeof raw.id === "number" ? raw.id : nextLogId++,
-      ts: typeof raw.ts === "string" ? raw.ts : new Date().toISOString(),
+      id: normId ?? nextLogId++,
+      ts: normTs || new Date().toISOString(),
       level:
         raw.level === "debug" ||
         raw.level === "info" ||
@@ -310,8 +348,8 @@ export function ingestHostDiagnosticLogs(
         raw.level === "error"
           ? raw.level
           : "info",
-      origin: "host",
-      source: typeof raw.source === "string" ? raw.source : "host",
+      origin: normOrigin,
+      source: normSource,
       message: redactSensitiveText(raw.message, MAX_MSG_LEN),
       ...(safeData ? { data: safeData } : {}),
     };
@@ -323,11 +361,11 @@ export function ingestHostDiagnosticLogs(
 }
 
 export function getDiagnosticLogs(): DiagnosticLogEntry[] {
-  return logBuffer.slice().sort((a, b) => a.ts.localeCompare(b.ts));
+  return logBuffer.slice().sort(compareLogEntries);
 }
 
 export function getDiagnosticErrors(): DiagnosticLogEntry[] {
-  return errorBuffer.slice().sort((a, b) => a.ts.localeCompare(b.ts));
+  return errorBuffer.slice().sort(compareLogEntries);
 }
 
 export function getDiagnosticLogSummary(): DiagnosticLogSummary {

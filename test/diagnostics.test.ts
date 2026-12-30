@@ -19,6 +19,7 @@ import {
 } from "../src/diagnostics.ts";
 import { formatConversationTraceJson } from "../src/markdown.ts";
 import { fetchWithRetry } from "../src/providers/http.ts";
+import { loadProviderApiKey } from "../src/storage/secrets.ts";
 
 beforeEach(() => {
   clearDiagnosticErrors();
@@ -229,4 +230,126 @@ test("installGlobalErrorCapture captures window error and unhandledrejection", (
   } finally {
     cleanup();
   }
+});
+
+test("redaction covers extended headers, prefixes, cyclic data, Error.name, and plain message objects", () => {
+  const extended =
+    "x-api-key: gsk_abcdef1234567890 proxy-authorization=Basic xyz https://api.test/v1?access_token=tok999&apikey=key888";
+  const redacted = redactSensitiveText(extended);
+  assert.strictEqual(redacted.includes("gsk_abcdef1234567890"), false);
+  assert.strictEqual(redacted.includes("tok999"), false);
+  assert.strictEqual(redacted.includes("key888"), false);
+  assert.ok(redacted.includes("x-api-key: [REDACTED]"));
+  assert.ok(redacted.includes("access_token=[REDACTED]"));
+  assert.ok(redacted.includes("apikey=[REDACTED]"));
+
+  assert.strictEqual(
+    redactSensitiveText({ message: "Plain object failure" }),
+    "Plain object failure",
+  );
+
+  const cyclic: Record<string, unknown> = { ok: true };
+  cyclic.self = cyclic;
+  const err = new TypeError("Failed to fetch");
+  logDiagnostic("error", "test:ext", err, {
+    headers: { "x-api-key": "secret-header" },
+    access_token: "raw-access-token",
+    cyclic,
+  });
+
+  const logs = getDiagnosticLogs();
+  const entry = logs[0];
+  assert.ok(entry);
+  assert.strictEqual(entry.data?.errorName, "TypeError");
+  assert.strictEqual(entry.data?.headers, "[REDACTED]");
+  assert.strictEqual(entry.data?.access_token, "[REDACTED]");
+  assert.deepStrictEqual(entry.data?.cyclic, { ok: true, self: "[Circular]" });
+});
+
+test("ingestHostDiagnosticLogs deduplicates even when raw.origin is omitted and sorts ties by id", () => {
+  const sameTs = "2026-12-30T12:00:00.000Z";
+  const partialHostEntry = {
+    id: 42,
+    ts: sameTs,
+    level: "warn" as const,
+    source: "host:test",
+    message: "first",
+  } as unknown as ReturnType<typeof logDiagnostic>;
+
+  ingestHostDiagnosticLogs([partialHostEntry, partialHostEntry]);
+  ingestHostDiagnosticLogs([
+    {
+      id: 10,
+      ts: sameTs,
+      level: "info",
+      origin: "host",
+      source: "host:test",
+      message: "earlier-id",
+    },
+  ]);
+
+  const logs = getDiagnosticLogs();
+  assert.strictEqual(logs.length, 2);
+  assert.strictEqual(logs[0]?.id, 10);
+  assert.strictEqual(logs[1]?.id, 42);
+});
+
+test("loadProviderApiKey records exact secretStoreResult states", async () => {
+  await loadProviderApiKey(
+    { getSecret: async () => "sk-or-v1-testkey1234567890" },
+    "openrouter",
+  );
+  await loadProviderApiKey({ getSecret: async () => "" }, "openrouter");
+  await loadProviderApiKey({ getSecret: async () => null }, "openrouter");
+  await loadProviderApiKey(
+    {
+      getSecret: async () => {
+        throw new Error("Keychain unavailable");
+      },
+    },
+    "openrouter",
+  );
+  await loadProviderApiKey({}, "openrouter");
+
+  const apiKeyLogs = getDiagnosticLogs().filter(
+    (e) => e.source === "storage:loadApiKey",
+  );
+  assert.deepStrictEqual(
+    apiKeyLogs.map((e) => e.data?.secretStoreResult),
+    ["value", "empty", "null", "error", "unavailable"],
+  );
+});
+
+test("fetchWithRetry records safe response debugging headers on non-OK HTTP responses", async () => {
+  await assert.rejects(
+    () =>
+      fetchWithRetry(
+        "https://openrouter.ai/api/v1/chat/completions",
+        { method: "POST" },
+        {
+          maxAttempts: 1,
+          logSource: "api:openrouter",
+          fetchImpl: async () =>
+            new Response(
+              JSON.stringify({ error: { message: "User not found." } }),
+              {
+                status: 401,
+                headers: {
+                  "content-type": "application/json",
+                  "x-request-id": "req-123",
+                  "cf-ray": "abc-CDG",
+                },
+              },
+            ),
+        },
+      ),
+    /API 401: User not found\./,
+  );
+
+  const errors = getDiagnosticErrors();
+  assert.deepStrictEqual(errors[0]?.data?.responseHeaders, {
+    "content-type": "application/json",
+    "x-request-id": "req-123",
+    "cf-ray": "abc-CDG",
+  });
 });

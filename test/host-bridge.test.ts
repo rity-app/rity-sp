@@ -7,6 +7,11 @@ import {
 } from "../src/bridge.ts";
 import { registerHostFeatures } from "../src/host.ts";
 import { createSpHostAdapter } from "../src/host-adapter.ts";
+import {
+  clearDiagnosticErrors,
+  getDiagnosticLogs,
+  logDiagnostic,
+} from "../src/diagnostics.ts";
 import { postToHost } from "../src/state.svelte.ts";
 
 test("host.js bridge: handshake activeRun.steps, WORK_CONTEXT_CHANGE, stop-run, and onUnload cleanup", async () => {
@@ -755,4 +760,118 @@ test("HostAdapter feature-detects getProjectTree and falls back cleanly when abs
   assert.deepStrictEqual(await newHost.workspace.getProjectTree?.(), tree);
   await newHost.workspace.moveProjectsToFolders?.([{ projectId: "p1" }]);
   assert.deepStrictEqual(movesSeen, [{ projectId: "p1" }]);
+});
+
+test("host bridge forwards hostLogs on handshake, streams host-log envelopes, and handles clear-logs", async () => {
+  const g = globalThis as Record<string, unknown>;
+  const prevWindow = g.window;
+  const prevPluginAPI = g.PluginAPI;
+
+  const listeners = new Map<string, Array<(ev: MessageEvent) => void>>();
+  let unloadCallback: (() => void) | null = null;
+  const postedToIframe: Array<{ payload: unknown; origin: string }> = [];
+
+  const mockWindow = {
+    location: { origin: "https://app.local" },
+    addEventListener: (type: string, fn: (ev: MessageEvent) => void) => {
+      const list = listeners.get(type) || [];
+      list.push(fn);
+      listeners.set(type, list);
+    },
+    removeEventListener: (type: string, fn: (ev: MessageEvent) => void) => {
+      const list = listeners.get(type) || [];
+      listeners.set(
+        type,
+        list.filter((f) => f !== fn),
+      );
+    },
+    postMessage: () => {},
+  };
+
+  const mockIframeSource = {
+    closed: false,
+    postMessage: (payload: unknown, origin: string) => {
+      postedToIframe.push({ payload, origin });
+    },
+  };
+
+  const mockPluginAPI = {
+    loadSyncedData: async () => null,
+    persistDataSynced: async () => {},
+    getSecret: async () => null,
+    setSecret: async () => {},
+    deleteSecret: async () => {},
+    getTasks: async () => [],
+    getAllProjects: async () => [],
+    getAllTags: async () => [],
+    registerHook: () => {},
+    onUnload: (cb: () => void) => {
+      unloadCallback = cb;
+    },
+  };
+
+  g.window = mockWindow;
+  g.PluginAPI = mockPluginAPI;
+  clearDiagnosticErrors();
+
+  try {
+    registerHostFeatures();
+    const handlers = listeners.get("message") || [];
+    assert.ok(handlers.length > 0);
+    const handler = handlers[handlers.length - 1];
+    assert.ok(handler);
+
+    handler({
+      origin: "https://app.local",
+      source: mockIframeSource,
+      data: { channel: BRIDGE_CHANNEL, type: "handshake" },
+    } as unknown as MessageEvent);
+
+    const hostStateMsg = postedToIframe.find(
+      (m) => (m.payload as { type?: string }).type === "host-state",
+    );
+    assert.ok(hostStateMsg);
+    assert.strictEqual(
+      isHostBridgeMessage({
+        origin: "https://app.local",
+        data: hostStateMsg.payload,
+      } as MessageEvent),
+      true,
+    );
+    const hostStatePayload = hostStateMsg.payload as {
+      hostLogs?: Array<{ origin?: string }>;
+      hostErrors?: unknown[];
+    };
+    assert.ok(Array.isArray(hostStatePayload.hostLogs));
+    assert.ok(hostStatePayload.hostLogs.length > 0);
+    assert.strictEqual(hostStatePayload.hostLogs[0]?.origin, "host");
+    assert.ok(Array.isArray(hostStatePayload.hostErrors));
+
+    postedToIframe.length = 0;
+    logDiagnostic("warn", "host:test", "Live host warning");
+    const hostLogMsg = postedToIframe.find(
+      (m) => (m.payload as { type?: string }).type === "host-log",
+    );
+    assert.ok(hostLogMsg);
+    assert.strictEqual(
+      isHostBridgeMessage({
+        origin: "https://app.local",
+        data: hostLogMsg.payload,
+      } as MessageEvent),
+      true,
+    );
+
+    assert.ok(getDiagnosticLogs().length > 0);
+    handler({
+      origin: "https://app.local",
+      source: mockIframeSource,
+      data: { channel: BRIDGE_CHANNEL, type: "clear-logs" },
+    } as unknown as MessageEvent);
+    assert.strictEqual(getDiagnosticLogs().length, 0);
+  } finally {
+    if (unloadCallback) (unloadCallback as unknown as () => void)();
+    clearDiagnosticErrors();
+    g.window = prevWindow;
+    g.PluginAPI = prevPluginAPI;
+  }
 });

@@ -56,7 +56,8 @@ export type IframeToHostMsg =
       tokenStats?: Partial<TokenStats>;
       turnActions?: string[];
     }
-  | { type: "stop-run" };
+  | { type: "stop-run" }
+  | { type: "clear-logs" };
 
 export type IframeToHostEnvelope = IframeToHostMsg & {
   channel: typeof BRIDGE_CHANNEL;
@@ -170,6 +171,10 @@ const IframeToHostEnvelopeSchema = z.discriminatedUnion("type", [
   z.looseObject({
     channel: z.literal(BRIDGE_CHANNEL),
     type: z.literal("stop-run"),
+  }),
+  z.looseObject({
+    channel: z.literal(BRIDGE_CHANNEL),
+    type: z.literal("clear-logs"),
   }),
 ]);
 

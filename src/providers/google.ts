@@ -773,6 +773,7 @@ export async function callGoogleGemini({
     {
       signal: activeAbortController?.signal ?? null,
       fetchImpl,
+      logSource: useStream ? "api:google:stream" : "api:google",
       onNonOk: (r, errMsg) => {
         if (shouldRetryWithoutThinking(r.status, errMsg)) {
           stripThinkingConfig();

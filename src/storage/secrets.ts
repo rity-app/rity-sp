@@ -28,14 +28,32 @@ export async function loadProviderApiKey(
   const hasGetSecret = Boolean(
     pluginAPI && typeof pluginAPI.getSecret === "function",
   );
+  let secretStoreResult:
+    | "value"
+    | "empty"
+    | "null"
+    | "undefined"
+    | "error"
+    | "unavailable" = hasGetSecret ? "null" : "unavailable";
 
   if (hasGetSecret && pluginAPI?.getSecret) {
     secretStoreFailedOrMissing = false;
     try {
-      apiKey = await pluginAPI.getSecret(secretKey);
-      if (apiKey) keySource = "secret-store";
+      const rawVal = await pluginAPI.getSecret(secretKey);
+      if (typeof rawVal === "string" && rawVal.length > 0) {
+        apiKey = rawVal;
+        keySource = "secret-store";
+        secretStoreResult = "value";
+      } else if (rawVal === "") {
+        secretStoreResult = "empty";
+      } else if (rawVal === null) {
+        secretStoreResult = "null";
+      } else {
+        secretStoreResult = "undefined";
+      }
     } catch (e) {
       secretStoreFailedOrMissing = true;
+      secretStoreResult = "error";
       recordDiagnosticError("storage:getSecret", e, { provider, secretKey });
     }
   }
@@ -51,6 +69,7 @@ export async function loadProviderApiKey(
     logDiagnostic("debug", "storage:loadApiKey", "Loaded provider API key", {
       provider,
       hasGetSecret,
+      secretStoreResult,
       source: keySource,
       keyInfo: fingerprintSecret(apiKey, keySource),
     });
@@ -102,6 +121,7 @@ export async function loadProviderApiKey(
     {
       provider,
       hasGetSecret,
+      secretStoreResult,
       secretStoreFailedOrMissing,
       source: keySource,
       keyInfo: fingerprintSecret(apiKey, keySource),

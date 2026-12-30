@@ -457,6 +457,7 @@ export async function callOpenAI({
       {
         signal: activeAbortController?.signal ?? null,
         fetchImpl,
+        logSource: `api:${provider}:stream`,
         onNonOk: (r) => {
           if (useStreamOptions && (r.status === 400 || r.status === 422)) {
             useStreamOptions = false;
@@ -490,6 +491,7 @@ export async function callOpenAI({
     {
       signal: activeAbortController?.signal ?? null,
       fetchImpl,
+      logSource: `api:${provider}`,
     },
   );
   return await parseJsonResponse(resp);
@@ -559,6 +561,7 @@ export async function callCompactLlm({
     {
       signal: activeAbortController?.signal ?? null,
       fetchImpl,
+      logSource: `api:${provider}:compact`,
     },
   );
 

@@ -2,6 +2,11 @@
 // Fetches, normalizes, and formats models exposed by the configured provider
 // (OpenRouter, Native Google AI Studio, or Custom OpenAI-compatible).
 import { DEFAULT_BASE_URL, inferProvider, PROVIDERS } from "./config.ts";
+import {
+  fingerprintSecret,
+  logDiagnostic,
+  sanitizeUrlForDiagnostics,
+} from "./diagnostics.ts";
 import { fetchGoogleModels } from "./providers/google.ts";
 import type {
   CatalogModel,
@@ -244,11 +249,16 @@ export async function loadCatalogIntoState(
       models: targetState.modelCatalog,
       message: `${targetState.modelCatalog.length} models loaded`,
     };
-  } catch {
+  } catch (e) {
     targetState.modelCatalog = [];
     targetState.modelCatalogBaseUrl = cleanBase;
     targetState.modelCatalogProvider = provider;
     targetState.modelCatalogLoadState = "error";
+    logDiagnostic("warn", "models:catalog", e, {
+      provider,
+      baseUrl: sanitizeUrlForDiagnostics(cleanBase),
+      keyInfo: fingerprintSecret(apiKey),
+    });
     return {
       status: "error",
       models: [],

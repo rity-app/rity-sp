@@ -591,6 +591,9 @@
         }}
         onClearDebug={() => {
           clearDiagnosticErrors();
+          if (ui.hostAvailable) {
+            postToHost({ type: "clear-logs" });
+          }
           ui.debugViewer = null;
           draft.debugTitle = "Diagnostic Log";
           draft.debugText = buildDebugDumpText();

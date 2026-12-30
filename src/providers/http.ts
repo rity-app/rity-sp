@@ -83,6 +83,24 @@ export interface FetchWithRetryOptions {
   ) => "retry-now" | undefined | Promise<"retry-now" | undefined>;
 }
 
+function pickSafeResponseHeaders(
+  resp: Response,
+): Record<string, string> | undefined {
+  const getHeader = resp.headers?.get?.bind(resp.headers);
+  if (!getHeader) return undefined;
+  const out: Record<string, string> = {};
+  for (const name of [
+    "content-type",
+    "x-request-id",
+    "cf-ray",
+    "retry-after",
+  ]) {
+    const val = getHeader(name);
+    if (val) out[name] = val;
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
 export async function fetchWithRetry(
   url: string,
   getInit: RequestInit | (() => RequestInit),
@@ -173,6 +191,7 @@ export async function fetchWithRetry(
         continue;
       }
 
+      const errHeaders = pickSafeResponseHeaders(resp);
       logDiagnostic("error", logSource, `${method} ${resp.status}: ${errMsg}`, {
         method,
         url: safeUrl,
@@ -181,6 +200,7 @@ export async function fetchWithRetry(
         maxAttempts,
         durationMs,
         retryable,
+        ...(errHeaders ? { responseHeaders: errHeaders } : {}),
       });
       throw new HttpError(resp.status, errMsg);
     } catch (e) {

@@ -14,9 +14,11 @@ import {
 import { inferProvider, PROVIDERS } from "./config.ts";
 import { refreshDayContext } from "./date.ts";
 import {
+  clearDiagnosticErrors,
   fingerprintSecret,
   getDiagnosticErrors,
   getDiagnosticLogs,
+  installGlobalErrorCapture,
   logDiagnostic,
   recordDiagnosticError,
   setDiagnosticLogSink,
@@ -80,6 +82,7 @@ let mcpRefreshInFlight: Promise<void> | null = null;
 let mcpRefreshQueued: { forceMcp: boolean } | null = null;
 let persistedDataTimer: ReturnType<typeof setTimeout> | null = null;
 let dataChangedTimer: ReturnType<typeof setTimeout> | null = null;
+let cleanupHostErrorCapture: (() => void) | null = null;
 
 function getActiveIframeSource(): WindowLike | null {
   if (!activeIframeRef) return null;
@@ -538,6 +541,10 @@ function setupMessageBridge(): void {
           activeRun.abortController.abort();
         }
         break;
+
+      case "clear-logs":
+        clearDiagnosticErrors();
+        break;
     }
   };
   window.addEventListener("message", messageBridgeHandler);
@@ -550,6 +557,7 @@ export function registerHostFeatures(): void {
   setDiagnosticLogSink((entry) => {
     postToIframe({ type: "host-log", entry });
   });
+  cleanupHostErrorCapture = installGlobalErrorCapture("host");
   logDiagnostic("info", "host:register", "Host features registered", {
     hasGetSecret: typeof PluginAPI.getSecret === "function",
     hasSetSecret: typeof PluginAPI.setSecret === "function",
@@ -718,6 +726,11 @@ export function registerHostFeatures(): void {
       activeIframeOrigin = null;
       mcpRefreshQueued = null;
       hostAdapter = null;
+      setDiagnosticLogSink(null);
+      if (cleanupHostErrorCapture) {
+        cleanupHostErrorCapture();
+        cleanupHostErrorCapture = null;
+      }
       disconnectAllMcpServers();
     });
   }
