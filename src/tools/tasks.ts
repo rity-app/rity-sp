@@ -289,6 +289,10 @@ async function createSingleTask(
     d.priority = Math.floor(item.priority);
   }
   if (item.time_estimate) d.timeEstimate = item.time_estimate;
+  const callerId = (item as unknown as Record<string, unknown>).id;
+  if (typeof callerId === "string" && callerId.trim()) {
+    d.id = callerId.trim();
+  }
 
   const id = await host.workspace.addTask(
     d as unknown as Parameters<PluginAPI["addTask"]>[0],

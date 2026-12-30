@@ -83,6 +83,8 @@ export interface HostAdapter {
     getActiveWorkContext: () => Promise<SpActiveWorkContext | null>;
     getDayContext: () => Promise<DayContext | null>;
     getAllProjects: () => ReturnType<PluginAPI["getAllProjects"]>;
+    getProjectTree?: () => Promise<unknown[]>;
+    moveProjectsToFolders?: (moves: unknown[]) => Promise<void>;
     getAllTags: () => ReturnType<PluginAPI["getAllTags"]>;
     addTask: (data: Parameters<PluginAPI["addTask"]>[0]) => Promise<string>;
     updateTask: (
@@ -285,6 +287,19 @@ export function createSpHostAdapter(
   if (typeof api.getAllSimpleCounters === "function") {
     const getAllSimpleCounters = api.getAllSimpleCounters.bind(api);
     workspace.getAllSimpleCounters = () => getAllSimpleCounters();
+  }
+  const maybeMasterApi = api as unknown as {
+    getProjectTree?: () => Promise<unknown[]>;
+    moveProjectsToFolders?: (moves: unknown[]) => Promise<void>;
+  };
+  if (typeof maybeMasterApi.getProjectTree === "function") {
+    const getProjectTree = maybeMasterApi.getProjectTree.bind(api);
+    workspace.getProjectTree = () => getProjectTree();
+  }
+  if (typeof maybeMasterApi.moveProjectsToFolders === "function") {
+    const moveProjectsToFolders =
+      maybeMasterApi.moveProjectsToFolders.bind(api);
+    workspace.moveProjectsToFolders = (moves) => moveProjectsToFolders(moves);
   }
   if (typeof api.getAllCounters === "function") {
     workspace.getAllCounters = () => api.getAllCounters();

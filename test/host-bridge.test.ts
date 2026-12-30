@@ -6,6 +6,7 @@ import {
   isIframeBridgeMessage,
 } from "../src/bridge.ts";
 import { registerHostFeatures } from "../src/host.ts";
+import { createSpHostAdapter } from "../src/host-adapter.ts";
 import { postToHost } from "../src/state.svelte.ts";
 
 test("host.js bridge: handshake activeRun.steps, WORK_CONTEXT_CHANGE, stop-run, and onUnload cleanup", async () => {
@@ -718,4 +719,40 @@ test("ai-breakdown task context menu entry does not force mode: 'build'", async 
     g.window = prevWindow;
     g.PluginAPI = prevPluginAPI;
   }
+});
+
+test("HostAdapter feature-detects getProjectTree and falls back cleanly when absent", async () => {
+  const flatProjects = [{ id: "p1", title: "Work" }];
+  const tree = [{ id: "f1", title: "Folder", projects: flatProjects }];
+
+  const oldHost = createSpHostAdapter({
+    getAllProjects: async () => flatProjects,
+    getAllTags: async () => [],
+    getTasks: async () => [],
+  } as unknown as PluginAPI);
+  assert.strictEqual(oldHost.workspace.getProjectTree, undefined);
+  assert.strictEqual(oldHost.workspace.moveProjectsToFolders, undefined);
+  assert.deepStrictEqual(
+    await oldHost.workspace.getAllProjects(),
+    flatProjects,
+  );
+
+  const movesSeen: unknown[] = [];
+  const newHost = createSpHostAdapter({
+    getAllProjects: async () => flatProjects,
+    getProjectTree: async () => tree,
+    moveProjectsToFolders: async (moves: unknown[]) => {
+      movesSeen.push(...moves);
+    },
+    getAllTags: async () => [],
+    getTasks: async () => [],
+  } as unknown as PluginAPI);
+  assert.strictEqual(typeof newHost.workspace.getProjectTree, "function");
+  assert.strictEqual(
+    typeof newHost.workspace.moveProjectsToFolders,
+    "function",
+  );
+  assert.deepStrictEqual(await newHost.workspace.getProjectTree?.(), tree);
+  await newHost.workspace.moveProjectsToFolders?.([{ projectId: "p1" }]);
+  assert.deepStrictEqual(movesSeen, [{ projectId: "p1" }]);
 });
