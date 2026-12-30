@@ -188,9 +188,11 @@ export async function loadConfig(
       allowLegacyFallback: provider === "openrouter",
     });
 
+    let apiKeyMigratedFromCfg = false;
     if (cfg?.apiKey) {
       if (!apiKey) {
         apiKey = cfg.apiKey;
+        apiKeyMigratedFromCfg = true;
       }
       delete cfg.apiKey;
       if (keyed) {
@@ -208,7 +210,7 @@ export async function loadConfig(
       }
     }
 
-    if (apiKey) {
+    if (apiKey && apiKeyMigratedFromCfg) {
       await saveProviderApiKey(pluginAPI, provider, apiKey);
     }
 

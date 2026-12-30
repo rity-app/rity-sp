@@ -826,7 +826,6 @@ describe("Svelte 5 UI DOM tests", () => {
     expect(retryBtn).toBeTruthy();
     expect(retryBtn?.textContent?.trim()).toBe("Retry");
     if (retryBtn) await fireEvent.click(retryBtn);
-    expect(ui.errorBanner).toBeNull();
     expect(rerunIndices).toEqual([2]);
   });
 

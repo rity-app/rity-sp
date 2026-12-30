@@ -973,7 +973,12 @@ test("host bridge secret-request handles get, set, and delete via PluginAPI secr
       key: "apiKey:openrouter",
     });
     assert.strictEqual(secrets["apiKey:openrouter"], undefined);
-    assert.strictEqual(postedToIframe.at(-1)?.payload.ok, true);
+    const r3Resp = postedToIframe.find(
+      (m) =>
+        m.payload.type === "secret-response" && m.payload.requestId === "r3",
+    );
+    assert.ok(r3Resp);
+    assert.strictEqual(r3Resp.payload.ok, true);
   } finally {
     if (unloadCallback) (unloadCallback as unknown as () => void)();
     clearDiagnosticErrors();

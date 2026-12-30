@@ -169,37 +169,41 @@ function scheduleStreamDeltaUpdate(next: StreamingRunView): void {
   }
 }
 
+function maybeBridgeHostSecrets(adapter: HostAdapter): HostAdapter {
+  if (adapter.secretsAvailable || !ui.hostAvailable || !adapter.rawPluginApi) {
+    return adapter;
+  }
+  const raw = adapter.rawPluginApi;
+  if (
+    typeof raw.getSecret === "function" &&
+    typeof raw.setSecret === "function"
+  ) {
+    return adapter;
+  }
+  return {
+    ...adapter,
+    secretsAvailable: true,
+    secrets: {
+      get: (key: string) => requestHostSecret("get", key),
+      set: async (key: string, value: string) => {
+        await requestHostSecret("set", key, value);
+      },
+      delete: async (key: string) => {
+        await requestHostSecret("delete", key);
+      },
+    },
+  };
+}
+
 function getAppHostAdapter(): HostAdapter {
   const active = getActiveHost();
-  if (active) {
-    appHostAdapter = active;
-    return active;
+  const base = active ?? appHostAdapter ?? createSpHostAdapter(PluginAPI);
+  const resolved = maybeBridgeHostSecrets(base);
+  appHostAdapter = resolved;
+  if (resolved !== base) {
+    setActiveHost(resolved);
   }
-  if (!appHostAdapter) {
-    appHostAdapter = createSpHostAdapter(PluginAPI);
-  }
-  if (ui.hostAvailable && appHostAdapter.rawPluginApi) {
-    const raw = appHostAdapter.rawPluginApi;
-    if (
-      typeof raw.getSecret !== "function" ||
-      typeof raw.setSecret !== "function"
-    ) {
-      return {
-        ...appHostAdapter,
-        secretsAvailable: true,
-        secrets: {
-          get: (key: string) => requestHostSecret("get", key),
-          set: async (key: string, value: string) => {
-            await requestHostSecret("set", key, value);
-          },
-          delete: async (key: string) => {
-            await requestHostSecret("delete", key);
-          },
-        },
-      };
-    }
-  }
-  return appHostAdapter;
+  return resolved;
 }
 
 function clearEmbeddedRefsIfIdle(): void {
@@ -971,6 +975,12 @@ function buildActions(): AppControllerActions {
         showSnack("Cannot rerun an empty prompt.", "ERROR");
         return;
       }
+      const ready = checkConfigReady(ui.config);
+      if (!ready.ok) {
+        ui.configWarning = true;
+        showSnack(ready.reason, "ERROR");
+        return;
+      }
       const removed = list.slice(idx);
       if (!(await maybeRevertDeletedTurnActions(removed))) return;
       list.splice(idx);
@@ -1024,6 +1034,12 @@ function buildActions(): AppControllerActions {
       const origAttachments = targetMsg.attachments || [];
       if (!promptText && origAttachments.length === 0) {
         showSnack("Cannot rerun an empty prompt.", "ERROR");
+        return;
+      }
+      const ready = checkConfigReady(ui.config);
+      if (!ready.ok) {
+        ui.configWarning = true;
+        showSnack(ready.reason, "ERROR");
         return;
       }
       const removed = list.slice(targetUserIdx);
@@ -1283,6 +1299,7 @@ function setupHostMessageListener(): void {
     const data = event.data;
     if (data.type === "host-state") {
       ui.hostAvailable = true;
+      getAppHostAdapter();
       ui.hostMcpSummary = data.mcpSummary || [];
       if (Array.isArray(data.hostLogs)) {
         ingestHostDiagnosticLogs(data.hostLogs);
@@ -1488,15 +1505,8 @@ async function init(): Promise<void> {
 
   const hostState = await performHostHandshake();
   if (hostState) {
-    const raw = host.rawPluginApi;
-    if (
-      raw &&
-      (typeof raw.getSecret !== "function" ||
-        typeof raw.setSecret !== "function")
-    ) {
-      const bridged = getAppHostAdapter();
-      appHostAdapter = bridged;
-      setActiveHost(bridged);
+    const bridged = getAppHostAdapter();
+    if (bridged.secretsAvailable) {
       ui.config = await loadConfig(bridged);
     }
     if (hostState.currentTaskId !== undefined) {

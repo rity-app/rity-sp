@@ -577,7 +577,6 @@
               type="button"
               class="error-retry-btn"
               onclick={() => {
-                ui.errorBanner = null;
                 void actions.onRerunMessage(lastUserIdx);
               }}
             >
