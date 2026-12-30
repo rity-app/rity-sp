@@ -23,7 +23,7 @@ Without `just`, run `pnpm install`, `pnpm run dev`, and `pnpm run check && pnpm 
 
 ## Contribution license
 
-This project is licensed under the [PolyForm Internal Use License 1.0.0](LICENSE). Forking this repository on GitHub to submit pull requests back to this project is permitted.
+This project is licensed under the [PolyForm Internal Use License 1.0.0](LICENSE), with an additional permission explicitly granting personal, non-commercial use by individuals. Forking this repository on GitHub solely to submit pull requests back to `rity-app/rity-sp` is permitted.
 
 By submitting a pull request, you confirm that:
 
