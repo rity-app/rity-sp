@@ -46,8 +46,8 @@
       <div id="cfg-skills-list" class="skills-manager-list">
         {#if draft.skillsDraft.length === 0}
           <div class="skills-empty-state">
-            No skills configured. Click <strong>+ New Skill</strong>
-            or <strong>Reset to Defaults</strong>.
+            No skills configured. Click <strong>+ New Skill</strong> or
+            <strong>Reset to Defaults</strong>.
           </div>
         {:else}
           {#each draft.skillsDraft as sk, idx (`${sk.command}_${idx}`)}
@@ -135,7 +135,10 @@
       </div>
       <div class="settings-field">
         <label for="cfg-skill-prompt">Prompt Template</label>
-        <textarea id="cfg-skill-prompt" rows={4} bind:value={draft.skillPrompt}
+        <textarea
+          id="cfg-skill-prompt"
+          rows={4}
+          bind:value={draft.skillPrompt}
         ></textarea>
       </div>
       <div class="settings-actions">

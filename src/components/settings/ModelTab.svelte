@@ -66,9 +66,9 @@
     <summary>Advanced Parameters</summary>
     <div class="settings-details-body">
       <div class="settings-field">
-        <label for="cfg-reasoningBudget"
-          >Reasoning Token Budget (optional)</label
-        >
+        <label for="cfg-reasoningBudget">
+          Reasoning Token Budget (optional)
+        </label>
         <input
           id="cfg-reasoningBudget"
           type="number"

@@ -302,7 +302,9 @@
         </div>
         <div class="inspector-meter-card">
           <div class="meter-row">
-            <span id="insp-token-text">~{formatTokens(activeTokens)} tokens</span>
+            <span id="insp-token-text">
+              ~{formatTokens(activeTokens)} tokens
+            </span>
             <strong id="insp-cost-text">
               {ui.tokenStats.sessionCost !== null
                 ? `$${ui.tokenStats.sessionCost.toFixed(4)}`
@@ -318,7 +320,9 @@
           </div>
           <div class="meter-row">
             <span id="insp-turns-text" class="meter-model">
-              {userTurns} {userTurns === 1 ? "turn" : "turns"} ({llmMsgs.length}/{MAX_MESSAGES})
+              {userTurns} {userTurns === 1 ? "turn" : "turns"} ({
+                llmMsgs.length
+              }/{MAX_MESSAGES})
             </span>
             <span id="insp-model-text" class="meter-model">{shortModel}</span>
           </div>
@@ -357,9 +361,7 @@
                   <span class="inspector-item-title" title={srv.url}>
                     {srv.url.replace(/^https?:\/\//, "")}
                   </span>
-                  <span class="inspector-item-meta">
-                    {srv.toolCount} tools
-                  </span>
+                  <span class="inspector-item-meta">{srv.toolCount} tools</span>
                 </div>
               </li>
             {/each}
@@ -375,7 +377,8 @@
           id="run-provider"
           value={provider}
           onchange={(e) =>
-            void handleProviderChange(e.currentTarget.value as ProviderId)}
+            void handleProviderChange(e.currentTarget.value as ProviderId)
+          }
         >
           <option value="openrouter">OpenRouter</option>
           <option value="google">Google AI Studio</option>
@@ -402,7 +405,8 @@
           placeholder="Select or type model ID…"
           value={ui.config?.model || ""}
           onchange={(e) =>
-            void persistPatch({ model: e.currentTarget.value.trim() })}
+            void persistPatch({ model: e.currentTarget.value.trim() })
+          }
         />
         <div id="run-model-status" class="model-info">
           {runStatus ||
@@ -439,7 +443,8 @@
               type="checkbox"
               checked={Boolean(ui.config?.orZdr)}
               onchange={(e) =>
-                void persistPatch({ orZdr: e.currentTarget.checked })}
+                void persistPatch({ orZdr: e.currentTarget.checked })
+              }
             />
             <span>Zero Data Retention (ZDR)</span>
           </label>
@@ -449,7 +454,8 @@
               type="checkbox"
               checked={Boolean(ui.config?.orWebSearch)}
               onchange={(e) =>
-                void persistPatch({ orWebSearch: e.currentTarget.checked })}
+                void persistPatch({ orWebSearch: e.currentTarget.checked })
+              }
             />
             <span>Web Search plugin</span>
           </label>
@@ -464,7 +470,8 @@
                     | ""
                     | "deny"
                     | "allow",
-                })}
+                })
+              }
             >
               <option value="">Provider default</option>
               <option value="deny">Deny</option>
@@ -484,7 +491,8 @@
               onchange={(e) =>
                 void persistPatch({
                   googleIncludeThoughts: e.currentTarget.checked,
-                })}
+                })
+              }
             />
             <span>Include thought summaries</span>
           </label>
@@ -496,7 +504,8 @@
               onchange={(e) =>
                 void persistPatch({
                   googleSearchGrounding: e.currentTarget.checked,
-                })}
+                })
+              }
             />
             <span>Google Search grounding</span>
           </label>
@@ -510,7 +519,8 @@
             type="checkbox"
             checked={ui.config?.showThoughts !== false}
             onchange={(e) =>
-              void persistPatch({ showThoughts: e.currentTarget.checked })}
+              void persistPatch({ showThoughts: e.currentTarget.checked })
+            }
           />
           <span>Show thoughts in chat</span>
         </label>
@@ -520,7 +530,8 @@
             type="checkbox"
             checked={ui.config?.showToolCalls !== false}
             onchange={(e) =>
-              void persistPatch({ showToolCalls: e.currentTarget.checked })}
+              void persistPatch({ showToolCalls: e.currentTarget.checked })
+            }
           />
           <span>Show tool calls in chat</span>
         </label>

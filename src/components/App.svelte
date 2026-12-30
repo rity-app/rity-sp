@@ -71,7 +71,11 @@
         </label>
         <span class="model-info">~{memoryTokens} tok</span>
       </div>
-      <textarea id="memory-textarea" rows={8} bind:value={memoryDraft}></textarea>
+      <textarea
+        id="memory-textarea"
+        rows={8}
+        bind:value={memoryDraft}
+      ></textarea>
       <p class="model-info">
         Sent in the system prompt on every turn. Avoid storing sensitive IDs or
         financial numbers you do not want sent to your LLM provider.

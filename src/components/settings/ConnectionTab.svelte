@@ -31,7 +31,8 @@
       id="cfg-provider"
       value={draft.provider}
       onchange={(e) =>
-        void onProviderSwitch(e.currentTarget.value as ProviderId)}
+        void onProviderSwitch(e.currentTarget.value as ProviderId)
+      }
     >
       <option value="openrouter">OpenRouter</option>
       <option value="google">Google AI Studio (Gemini)</option>
@@ -40,18 +41,18 @@
   </div>
 
   <div class="settings-field">
-    <label for="cfg-apiKey">
-      API Key (stored locally, never synced)
-    </label>
+    <label for="cfg-apiKey">API Key (stored locally, never synced)</label>
     <input
       id="cfg-apiKey"
       type="password"
       autocomplete="off"
-      placeholder={draft.provider === "google"
-        ? "AIza..."
-        : draft.provider === "openrouter"
-          ? "sk-or-v1-..."
-          : "Optional for local Ollama / LM Studio"}
+      placeholder={
+        draft.provider === "google"
+          ? "AIza..."
+          : draft.provider === "openrouter"
+            ? "sk-or-v1-..."
+            : "Optional for local Ollama / LM Studio"
+      }
       bind:value={draft.apiKey}
     />
   </div>
@@ -81,7 +82,8 @@
             draft.baseUrl,
             draft.apiKey,
             true,
-          )}
+          )
+        }
       >
         &#8635; Refresh
       </button>

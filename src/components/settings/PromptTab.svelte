@@ -20,10 +20,7 @@
     const command = (preset?.command ?? newCommand).trim();
     const args = preset?.args
       ? preset.args.slice()
-      : newArgs
-          .trim()
-          .split(/\s+/)
-          .filter(Boolean);
+      : newArgs.trim().split(/\s+/).filter(Boolean);
     if (!id || !command) return;
     if (draft.mcpStdioServers.some((s) => s.id === id)) return;
     draft.mcpStdioServers = [
@@ -161,7 +158,8 @@
               command: "graphify-mcp",
               protocolVersion: "2025-11-25",
               enabled: true,
-            })}
+            })
+          }
         >
           + Graphify
         </button>
@@ -174,7 +172,8 @@
               command: "obsidian-mcp",
               protocolVersion: "2025-11-25",
               enabled: true,
-            })}
+            })
+          }
         >
           + Obsidian MCP
         </button>
@@ -183,7 +182,9 @@
       {#if draft.mcpStdioServers.length > 0}
         <ul class="stdio-list">
           {#each draft.mcpStdioServers as srv (srv.id)}
-            {@const st = testStatuses?.find((s) => s.url === `stdio://${srv.id}`)}
+            {@const st = testStatuses?.find(
+              (s) => s.url === `stdio://${srv.id}`,
+            )}
             <li class="stdio-item">
               <label class="checkbox-label">
                 <input
@@ -193,16 +194,23 @@
                     toggleStdioServer(
                       srv.id,
                       (e.currentTarget as HTMLInputElement).checked,
-                    )}
+                    )
+                  }
                 />
                 <span>
                   <strong>{srv.id}</strong>:
-                  <code>{srv.command}{srv.args?.length ? ` ${srv.args.join(" ")}` : ""}</code>
+                  <code>
+                    {srv.command}{srv.args?.length
+                      ? ` ${srv.args.join(" ")}`
+                      : ""}
+                  </code>
                 </span>
               </label>
               {#if st}
                 <span
-                  class="stdio-status {st.status === 'connected' ? 'ok' : 'err'}"
+                  class="stdio-status {st.status === 'connected'
+                    ? 'ok'
+                    : 'err'}"
                 >
                   {st.status === "connected"
                     ? `${st.toolCount} tools`
@@ -266,7 +274,10 @@
           Reset Default
         </button>
       </div>
-      <textarea id="cfg-basePrompt" rows={5} bind:value={draft.basePrompt}
+      <textarea
+        id="cfg-basePrompt"
+        rows={5}
+        bind:value={draft.basePrompt}
       ></textarea>
     </div>
   </details>

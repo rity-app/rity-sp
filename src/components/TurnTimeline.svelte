@@ -107,7 +107,9 @@
     const fromUndo = extractUndoTaskId(undoPayload);
     if (fromUndo) return fromUndo;
     const res =
-      step.result && typeof step.result === "object" && !Array.isArray(step.result)
+      step.result &&
+      typeof step.result === "object" &&
+      !Array.isArray(step.result)
         ? (step.result as Record<string, unknown>)
         : null;
     if (res) {
@@ -126,7 +128,11 @@
         }
       }
     }
-    if (step.args && typeof step.args.task_id === "string" && step.args.task_id) {
+    if (
+      step.args &&
+      typeof step.args.task_id === "string" &&
+      step.args.task_id
+    ) {
       return step.args.task_id;
     }
     return null;
@@ -249,7 +255,9 @@
         {@const undoPayload = extractStepUndo(step, isErr)}
         {@const st = stepStatus[idx] ?? (step._reverted ? "reverted" : "idle")}
         {@const isReverted = st === "reverted" || Boolean(step._reverted)}
-        {@const stepTaskId = !isErr ? extractStepTaskId(step, undoPayload) : null}
+        {@const stepTaskId = !isErr
+          ? extractStepTaskId(step, undoPayload)
+          : null}
         <div
           class="tool-step {isErr ? 'error' : 'success'}{isReverted
             ? ' reverted'
@@ -278,13 +286,10 @@
                 class="action-undo-btn"
                 disabled={isReverted || st === "busy"}
                 onclick={(ev) =>
-                  void handleStepUndo(ev, idx, step, undoPayload)}
+                  void handleStepUndo(ev, idx, step, undoPayload)
+                }
               >
-                {isReverted
-                  ? "Reverted"
-                  : st === "failed"
-                    ? "Failed"
-                    : "Undo"}
+                {isReverted ? "Reverted" : st === "failed" ? "Failed" : "Undo"}
               </button>
             {/if}
           </div>

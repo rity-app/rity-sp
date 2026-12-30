@@ -173,15 +173,20 @@
               <a
                 href="https://openrouter.ai/keys"
                 target="_blank"
-                rel="noopener noreferrer">OpenRouter</a
+                rel="noopener noreferrer"
               >
+                OpenRouter
+              </a>
               or
               <a
                 href="https://aistudio.google.com/apikey"
                 target="_blank"
-                rel="noopener noreferrer">Google AI Studio</a
+                rel="noopener noreferrer"
               >
-              — or choose <strong>Custom / Ollama</strong> locally (no key needed).
+                Google AI Studio
+              </a>
+              — or choose <strong>Custom / Ollama</strong> locally (no key
+              needed).
             </li>
             <li>Open Settings, pick your provider, and paste your key.</li>
             <li>Select a model and save to start chatting.</li>
@@ -252,7 +257,11 @@
     {/if}
 
     {#each ui.messages as m, idx (`msg_${idx}_${m?.timestamp || idx}`)}
-      {#if m && (m.role === "user" || (m.role === "assistant" && (m.content || !m.tool_calls)))}
+      {#if
+        m &&
+        (m.role === "user" ||
+          (m.role === "assistant" && (m.content || !m.tool_calls)))
+      }
         {@const rawText = rawTextOf(m)}
         {@const hasText = String(rawText).trim().length > 0}
         {@const isEditing = editingIdx === idx}
@@ -261,12 +270,16 @@
         <div class="msg-wrapper">
           {#if m.isCompactDigest}
             <div class="compact-divider" role="separator">
-              <span>▲ Everything above this line is excluded from AI context</span>
+              <span>
+                ▲ Everything above this line is excluded from AI context
+              </span>
             </div>
             <div class="compact-summary-card">
               <div class="compact-summary-header">
                 <div class="compact-summary-meta">
-                  <span class="compact-summary-badge">ACTIVE CONTEXT SUMMARY</span>
+                  <span class="compact-summary-badge">
+                    ACTIVE CONTEXT SUMMARY
+                  </span>
                   <span class="compact-summary-hint">
                     Sent to the AI in place of earlier messages
                   </span>
@@ -284,222 +297,228 @@
               />
             </div>
           {:else}
-          <div
-            class="message {m.role}{m.compacted ? ' compacted' : ''}{isEditing
-              ? ' is-editing'
-              : ''}"
-          >
-            <div class="turn-header">
-              <div class="turn-meta-left">
-                <span class="turn-role {m.role}">
-                  <span class="turn-role-dot"></span>
-                  <span>{m.role === "assistant" ? "Model" : "User"}</span>
-                </span>
-                <span class="msg-time">{formatTime(m.timestamp)}</span>
-              </div>
+            <div
+              class="message {m.role}{m.compacted ? ' compacted' : ''}{isEditing
+                ? ' is-editing'
+                : ''}"
+            >
+              <div class="turn-header">
+                <div class="turn-meta-left">
+                  <span class="turn-role {m.role}">
+                    <span class="turn-role-dot"></span>
+                    <span>{m.role === "assistant" ? "Model" : "User"}</span>
+                  </span>
+                  <span class="msg-time">{formatTime(m.timestamp)}</span>
+                </div>
 
-              <div class="turn-actions">
-                <button
-                  type="button"
-                  class="turn-icon-btn"
-                  title="Edit message"
-                  aria-label="Edit message"
-                  onclick={(e) => {
-                    e.stopPropagation();
-                    editDraft = rawText;
-                    editingIdx = idx;
-                  }}
-                >
-                  <IconPencil width={13} height={13} aria-hidden="true" />
-                </button>
-
-                <button
-                  type="button"
-                  class="turn-icon-btn"
-                  title="Rerun from here (deletes below)"
-                  aria-label="Rerun from here (deletes below)"
-                  onclick={(e) => {
-                    e.stopPropagation();
-                    void actions.onRerunMessage(idx);
-                  }}
-                >
-                  <IconRotateCcw width={13} height={13} aria-hidden="true" />
-                </button>
-
-                <button
-                  type="button"
-                  class="turn-icon-btn"
-                  title="Copy markdown"
-                  aria-label="Copy markdown"
-                  onclick={(e) => {
-                    e.stopPropagation();
-                    void actions.onCopyMessage(idx, rawText);
-                  }}
-                >
-                  <IconCopy width={13} height={13} aria-hidden="true" />
-                </button>
-
-                <div class="msg-menu-wrap">
+                <div class="turn-actions">
                   <button
                     type="button"
-                    class="msg-menu-btn"
-                    aria-label="More actions"
-                    title="More actions"
-                    aria-expanded={openMenuIdx === idx}
-                    aria-haspopup="menu"
+                    class="turn-icon-btn"
+                    title="Edit message"
+                    aria-label="Edit message"
                     onclick={(e) => {
                       e.stopPropagation();
-                      openMenuIdx = openMenuIdx === idx ? null : idx;
+                      editDraft = rawText;
+                      editingIdx = idx;
                     }}
                   >
-                    <IconMoreVertical
-                      width={14}
-                      height={14}
-                      aria-hidden="true"
-                    />
+                    <IconPencil width={13} height={13} aria-hidden="true" />
                   </button>
-                  {#if openMenuIdx === idx}
-                    <div class="msg-menu open" role="menu">
-                      <button
-                        type="button"
-                        class="msg-menu-item danger"
-                        role="menuitem"
-                        onclick={(e) => {
-                          e.stopPropagation();
-                          openMenuIdx = null;
-                          void actions.onDeleteMessage(idx);
-                        }}
-                      >
-                        Delete message
-                      </button>
-                      <button
-                        type="button"
-                        class="msg-menu-item danger"
-                        role="menuitem"
-                        onclick={(e) => {
-                          e.stopPropagation();
-                          openMenuIdx = null;
-                          void actions.onDeleteBelow(idx);
-                        }}
-                      >
-                        Delete from here
-                      </button>
-                    </div>
-                  {/if}
-                </div>
-              </div>
-            </div>
 
-            {#if m.role === "assistant"}
-              <TurnTimeline
-                steps={normalizeSteps(m)}
-                {showThoughts}
-                {showToolCalls}
-                onRevertStep={actions.onRevertStep}
-                onUndoSuccess={actions.onUndoSuccess}
-                onMarkStepReverted={(stepIdx) =>
-                  actions.onMarkStepReverted?.(idx, stepIdx)}
-                onSelectTask={actions.onSelectTask ?? null}
-              />
-            {/if}
+                  <button
+                    type="button"
+                    class="turn-icon-btn"
+                    title="Rerun from here (deletes below)"
+                    aria-label="Rerun from here (deletes below)"
+                    onclick={(e) => {
+                      e.stopPropagation();
+                      void actions.onRerunMessage(idx);
+                    }}
+                  >
+                    <IconRotateCcw width={13} height={13} aria-hidden="true" />
+                  </button>
 
-            {#if m.role === "user" && m.attachments && m.attachments.length > 0}
-              <div class="msg-attachments">
-                <AttachmentChips attachments={m.attachments} compact={true} />
-              </div>
-            {/if}
+                  <button
+                    type="button"
+                    class="turn-icon-btn"
+                    title="Copy markdown"
+                    aria-label="Copy markdown"
+                    onclick={(e) => {
+                      e.stopPropagation();
+                      void actions.onCopyMessage(idx, rawText);
+                    }}
+                  >
+                    <IconCopy width={13} height={13} aria-hidden="true" />
+                  </button>
 
-            {#if isEditing}
-              <div class="msg-edit-box">
-                <textarea
-                  bind:this={editEl}
-                  class="msg-edit-textarea"
-                  rows={2}
-                  bind:value={editDraft}
-                  onkeydown={(e) => {
-                    if (e.key === "Escape") {
-                      e.preventDefault();
-                      editingIdx = null;
-                    } else if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
-                      e.preventDefault();
-                      const val = editDraft;
-                      editingIdx = null;
-                      if (m.role === "user") {
-                        void actions.onEditAndRerun(idx, val);
-                      } else {
-                        void actions.onEditMessage(idx, val);
-                      }
-                    }
-                  }}
-                ></textarea>
-                <div class="msg-edit-actions">
-                  <span class="msg-edit-hint">
-                    {m.role === "user"
-                      ? "Ctrl+Enter to save & rerun · Esc to cancel"
-                      : "Ctrl+Enter to save · Esc to cancel"}
-                  </span>
-                  <div class="msg-edit-btns">
+                  <div class="msg-menu-wrap">
                     <button
                       type="button"
-                      class="btn-cancel"
-                      onclick={() => {
-                        editingIdx = null;
+                      class="msg-menu-btn"
+                      aria-label="More actions"
+                      title="More actions"
+                      aria-expanded={openMenuIdx === idx}
+                      aria-haspopup="menu"
+                      onclick={(e) => {
+                        e.stopPropagation();
+                        openMenuIdx = openMenuIdx === idx ? null : idx;
                       }}
                     >
-                      Cancel
+                      <IconMoreVertical
+                        width={14}
+                        height={14}
+                        aria-hidden="true"
+                      />
                     </button>
-                    <button
-                      type="button"
-                      class="btn-secondary"
-                      onclick={() => {
-                        const val = editDraft;
-                        editingIdx = null;
-                        void actions.onEditMessage(idx, val);
-                      }}
-                    >
-                      Save
-                    </button>
-                    {#if m.role === "user"}
-                      <button
-                        type="button"
-                        class="btn-save"
-                        onclick={() => {
-                          const val = editDraft;
-                          editingIdx = null;
-                          void actions.onEditAndRerun(idx, val);
-                        }}
-                      >
-                        Save &amp; Rerun
-                      </button>
+                    {#if openMenuIdx === idx}
+                      <div class="msg-menu open" role="menu">
+                        <button
+                          type="button"
+                          class="msg-menu-item danger"
+                          role="menuitem"
+                          onclick={(e) => {
+                            e.stopPropagation();
+                            openMenuIdx = null;
+                            void actions.onDeleteMessage(idx);
+                          }}
+                        >
+                          Delete message
+                        </button>
+                        <button
+                          type="button"
+                          class="msg-menu-item danger"
+                          role="menuitem"
+                          onclick={(e) => {
+                            e.stopPropagation();
+                            openMenuIdx = null;
+                            void actions.onDeleteBelow(idx);
+                          }}
+                        >
+                          Delete from here
+                        </button>
+                      </div>
                     {/if}
                   </div>
                 </div>
               </div>
-            {:else if m.role === "assistant"}
-              <MarkdownBody text={rawText} className="msg-bubble md-body" />
-            {:else}
-              <div class={hasText ? "msg-bubble" : "msg-bubble hidden"}>
-                {hasText ? rawText : ""}
-              </div>
-            {/if}
 
-            {#if m.role === "assistant" && m.proposal}
-              <div class="plan-diff-host">
-                {#key m.proposal.id}
-                  <PlanDiffCard
-                    proposal={m.proposal}
-                    {...actions.proposalHandlers}
-                  />
-                {/key}
-              </div>
-            {/if}
+              {#if m.role === "assistant"}
+                <TurnTimeline
+                  steps={normalizeSteps(m)}
+                  {showThoughts}
+                  {showToolCalls}
+                  onRevertStep={actions.onRevertStep}
+                  onUndoSuccess={actions.onUndoSuccess}
+                  onMarkStepReverted={(stepIdx) =>
+                    actions.onMarkStepReverted?.(idx, stepIdx)
+                  }
+                  onSelectTask={actions.onSelectTask ?? null}
+                />
+              {/if}
 
-            {#if footerParts.length > 0}
-              <div class="msg-footer">
-                <span class="msg-usage">{footerParts.join(" · ")}</span>
-              </div>
-            {/if}
-          </div>
+              {#if
+                m.role === "user" && m.attachments && m.attachments.length > 0
+              }
+                <div class="msg-attachments">
+                  <AttachmentChips attachments={m.attachments} compact={true} />
+                </div>
+              {/if}
+
+              {#if isEditing}
+                <div class="msg-edit-box">
+                  <textarea
+                    bind:this={editEl}
+                    class="msg-edit-textarea"
+                    rows={2}
+                    bind:value={editDraft}
+                    onkeydown={(e) => {
+                      if (e.key === "Escape") {
+                        e.preventDefault();
+                        editingIdx = null;
+                      } else if (
+                        e.key === "Enter" &&
+                        (e.ctrlKey || e.metaKey)
+                      ) {
+                        e.preventDefault();
+                        const val = editDraft;
+                        editingIdx = null;
+                        if (m.role === "user") {
+                          void actions.onEditAndRerun(idx, val);
+                        } else {
+                          void actions.onEditMessage(idx, val);
+                        }
+                      }
+                    }}
+                  ></textarea>
+                  <div class="msg-edit-actions">
+                    <span class="msg-edit-hint">
+                      {m.role === "user"
+                        ? "Ctrl+Enter to save & rerun · Esc to cancel"
+                        : "Ctrl+Enter to save · Esc to cancel"}
+                    </span>
+                    <div class="msg-edit-btns">
+                      <button
+                        type="button"
+                        class="btn-cancel"
+                        onclick={() => {
+                          editingIdx = null;
+                        }}
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="button"
+                        class="btn-secondary"
+                        onclick={() => {
+                          const val = editDraft;
+                          editingIdx = null;
+                          void actions.onEditMessage(idx, val);
+                        }}
+                      >
+                        Save
+                      </button>
+                      {#if m.role === "user"}
+                        <button
+                          type="button"
+                          class="btn-save"
+                          onclick={() => {
+                            const val = editDraft;
+                            editingIdx = null;
+                            void actions.onEditAndRerun(idx, val);
+                          }}
+                        >
+                          Save &amp; Rerun
+                        </button>
+                      {/if}
+                    </div>
+                  </div>
+                </div>
+              {:else if m.role === "assistant"}
+                <MarkdownBody text={rawText} className="msg-bubble md-body" />
+              {:else}
+                <div class={hasText ? "msg-bubble" : "msg-bubble hidden"}>
+                  {hasText ? rawText : ""}
+                </div>
+              {/if}
+
+              {#if m.role === "assistant" && m.proposal}
+                <div class="plan-diff-host">
+                  {#key m.proposal.id}
+                    <PlanDiffCard
+                      proposal={m.proposal}
+                      {...actions.proposalHandlers}
+                    />
+                  {/key}
+                </div>
+              {/if}
+
+              {#if footerParts.length > 0}
+                <div class="msg-footer">
+                  <span class="msg-usage">{footerParts.join(" · ")}</span>
+                </div>
+              {/if}
+            </div>
           {/if}
         </div>
       {/if}
@@ -519,13 +538,15 @@
           steps={ui.streamingRun.steps}
           {showThoughts}
           {showToolCalls}
-          liveThought={ui.streamingRun.partialReasoning
-            ? {
-                text: ui.streamingRun.partialReasoning,
-                ms: ui.streamingRun.thinkingMs,
-                isActive: ui.streamingRun.isThinkingActive,
-              }
-            : null}
+          liveThought={
+            ui.streamingRun.partialReasoning
+              ? {
+                  text: ui.streamingRun.partialReasoning,
+                  ms: ui.streamingRun.thinkingMs,
+                  isActive: ui.streamingRun.isThinkingActive,
+                }
+              : null
+          }
           liveStatus={ui.streamingRun.liveStatus}
           onRevertStep={actions.onRevertStep}
           onUndoSuccess={actions.onUndoSuccess}
@@ -578,11 +599,7 @@
   </div>
 
   {#if userScrolledUp && (ui.streamingRun || ui.messages.length > 0)}
-    <button
-      type="button"
-      class="scroll-to-new-btn"
-      onclick={scrollToBottom}
-    >
+    <button type="button" class="scroll-to-new-btn" onclick={scrollToBottom}>
       &#8595; Jump to bottom
     </button>
   {/if}

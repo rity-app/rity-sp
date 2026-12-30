@@ -1,7 +1,11 @@
 <script lang="ts">
   import { untrack } from "svelte";
   import type { PlanDiffHandlers } from "../state.svelte.ts";
-  import type { ActionProposal, ProposedAction, UndoPayload } from "../types.ts";
+  import type {
+    ActionProposal,
+    ProposedAction,
+    UndoPayload,
+  } from "../types.ts";
 
   interface Props extends PlanDiffHandlers {
     proposal: ActionProposal;

@@ -299,11 +299,13 @@
         type="button"
         id="send"
         class="send-btn{ui.isProcessing ? ' stop' : ''}"
-        title={ui.isProcessing
-          ? "Stop (Esc Esc)"
-          : sendWithEnter
-            ? "Run (Enter · Shift+Enter for newline)"
-            : "Run (Ctrl+Enter)"}
+        title={
+          ui.isProcessing
+            ? "Stop (Esc Esc)"
+            : sendWithEnter
+              ? "Run (Enter · Shift+Enter for newline)"
+              : "Run (Ctrl+Enter)"
+        }
         onclick={triggerSend}
       >
         {#if ui.isProcessing}
@@ -327,9 +329,11 @@
           type="button"
           id="mode-indicator"
           class="mode-indicator {ui.currentMode}"
-          title={ui.currentMode === "plan"
-            ? "ASK (Supervised) — reads run freely, writes propose a Plan Diff card (Shift+Tab)"
-            : "AUTO (Direct) — writes apply immediately with 1-click Undo (Shift+Tab)"}
+          title={
+            ui.currentMode === "plan"
+              ? "ASK (Supervised) — reads run freely, writes propose a Plan Diff card (Shift+Tab)"
+              : "AUTO (Direct) — writes apply immediately with 1-click Undo (Shift+Tab)"
+          }
           onclick={onToggleMode}
         >
           <span class="mode-dot"></span>
