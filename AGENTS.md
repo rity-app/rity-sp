@@ -161,7 +161,13 @@ Super Productivity plugin (manifest v1) written in strict TypeScript 7 (`strict:
 External human contributors may use plain Git (`CONTRIBUTING.md`). **AI agents in this repo are strictly `jj`-only:**
 
 - **NEVER run `git` commands directly** (read-only OR mutating). Use `jj` (`jj status`, `jj diff`, `jj log`, `jj show`, `jj file list`, `jj file search`, `jj file annotate`).
-- **Never mutate VCS history unless explicitly asked by the user.** Do NOT run `jj commit`, `jj new`, `jj describe`, `jj squash`, `jj split`, `jj rebase`, `jj abandon`, `jj bookmark ...`, or `jj git push` without an explicit request.
+- **Auto-commit clean local work with `jj`:** As you complete coherent, verified units of work (after running `just check` / `just`), create clean local Conventional Commits automatically using `jj commit -m "<type>(<scope>): <summary>"` (non-interactive only — always pass `-m`).
+- **Always outline local commits:** In your final summary, list every commit created (`change_id`/`commit_id` short + message + files/scope).
+- **Hard safety boundaries (require explicit user ask):**
+  - **NEVER** push remotely (`jj git push`).
+  - **NEVER** move/create/delete remote-facing bookmarks (`jj bookmark ...`) or tags.
+  - **NEVER** run destructive or history-rewriting operations (`jj abandon`, `jj rebase`, `jj squash` on prior commits, `jj op restore`) without explicit user instruction.
+  - Prefix unfinished/experimental local commits with `wip:` or `private:`.
 - **Non-interactive commands only:** When explicitly asked to commit/describe, ALWAYS pass `-m "..."` (never launch interactive editors/TUIs like bare `jj describe`, `jj squash -i`, `jj split` without a fileset, or `jj diffedit`).
 - **`jj` skips Git hooks (`lefthook`).** Always run `just check` (or `pnpm run check`) manually before committing or pushing.
 - **No active branch in `jj`:** After `jj commit -m "..."`, `@` is empty and the committed change is `@-`. Move bookmarks explicitly with `jj bookmark advance` (or `jj bookmark move main --to @-`) before `jj git push`.
