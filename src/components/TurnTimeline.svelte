@@ -251,13 +251,17 @@
           </details>
         {/if}
       {:else if showToolCalls}
-        {@const isErr = isStepError(step)}
-        {@const undoPayload = extractStepUndo(step, isErr)}
-        {@const st = stepStatus[idx] ?? (step._reverted ? "reverted" : "idle")}
-        {@const isReverted = st === "reverted" || Boolean(step._reverted)}
-        {@const stepTaskId = !isErr
-          ? extractStepTaskId(step, undoPayload)
-          : null}
+        {const isErr = $derived(isStepError(step))}
+        {const undoPayload = $derived(extractStepUndo(step, isErr))}
+        {const st = $derived(
+          stepStatus[idx] ?? (step._reverted ? "reverted" : "idle"),
+        )}
+        {const isReverted = $derived(
+          st === "reverted" || Boolean(step._reverted),
+        )}
+        {const stepTaskId = $derived(
+          !isErr ? extractStepTaskId(step, undoPayload) : null,
+        )}
         <div
           class="tool-step {isErr ? 'error' : 'success'}{isReverted
             ? ' reverted'

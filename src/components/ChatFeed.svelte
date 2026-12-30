@@ -176,16 +176,14 @@
                 rel="noopener noreferrer"
               >
                 OpenRouter
-              </a>
-              or
+              </a>,
               <a
                 href="https://aistudio.google.com/apikey"
                 target="_blank"
                 rel="noopener noreferrer"
               >
                 Google AI Studio
-              </a>
-              or choose <strong>Custom / Ollama</strong> locally (no key
+              </a>, or choose <strong>Custom / Ollama</strong> locally (no key
               needed).
             </li>
             <li>Open Settings, pick your provider, and paste your key.</li>
@@ -262,11 +260,12 @@
         (m.role === "user" ||
           (m.role === "assistant" && (m.content || !m.tool_calls)))
       }
-        {@const rawText = rawTextOf(m)}
-        {@const hasText = String(rawText).trim().length > 0}
-        {@const isEditing = editingIdx === idx}
-        {@const footerParts =
-          m.role === "assistant" ? formatFooterMeta(m.meta) : []}
+        {const rawText = $derived(rawTextOf(m))}
+        {const hasText = $derived(String(rawText).trim().length > 0)}
+        {const isEditing = $derived(editingIdx === idx)}
+        {const footerParts = $derived(
+          m.role === "assistant" ? formatFooterMeta(m.meta) : [],
+        )}
         <div class="msg-wrapper">
           {#if m.isCompactDigest}
             <div class="compact-divider" role="separator">

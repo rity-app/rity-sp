@@ -58,8 +58,8 @@
 
   <div id="conv-tabs" class="conv-tabs">
     {#each list as conv (conv.id)}
-      {@const isActive = conv.id === activeId}
-      {@const isEditing = editingId === conv.id}
+      {const isActive = $derived(conv.id === activeId)}
+      {const isEditing = $derived(editingId === conv.id)}
       <div
         role="tab"
         tabindex="0"

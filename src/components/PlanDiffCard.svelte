@@ -353,16 +353,17 @@
 
   <ul class="plan-diff-list">
     {#each actions as act (act.id)}
-      {@const badge = getActionBadge(act)}
-      {@const destructive = isDestructiveAction(act)}
-      {@const st = act.status || "pending"}
-      {@const plannedTime = getPlannedTime(act)}
-      {@const taskId = getActionTaskId(act)}
-      {@const hasMeta =
+      {const badge = $derived(getActionBadge(act))}
+      {const destructive = $derived(isDestructiveAction(act))}
+      {const st = $derived(act.status || "pending")}
+      {const plannedTime = $derived(getPlannedTime(act))}
+      {const taskId = $derived(getActionTaskId(act))}
+      {const hasMeta = $derived(
         destructive ||
-        Boolean(plannedTime && isPending && !busy) ||
-        Boolean(act.detail) ||
-        st !== "pending"}
+          Boolean(plannedTime && isPending && !busy) ||
+          Boolean(act.detail) ||
+          st !== "pending",
+      )}
       <li
         class="plan-diff-row item-{st}{destructive ? ' item-destructive' : ''}"
       >
@@ -382,7 +383,7 @@
               type="text"
               class="plan-diff-label-input"
               aria-label="Edit action title"
-              use:focusOnMount
+              {@attach focusOnMount}
               bind:value={editTitleDraft}
               onblur={() => commitEditLabel(act.id)}
               onkeydown={(e) => {

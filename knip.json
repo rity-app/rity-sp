@@ -2,9 +2,7 @@
   "$schema": "https://unpkg.com/knip@6/schema.json",
   "entry": [
     "src/main.ts!",
-    "src/host.ts!",
     "src/embed.ts!",
-    "vite.host.config.ts",
     "vite.embed.config.ts",
     "scripts/*.{js,mjs}",
     "test/*.test.ts"

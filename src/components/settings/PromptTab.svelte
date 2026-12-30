@@ -182,8 +182,8 @@
       {#if draft.mcpStdioServers.length > 0}
         <ul class="stdio-list">
           {#each draft.mcpStdioServers as srv (srv.id)}
-            {@const st = testStatuses?.find(
-              (s) => s.url === `stdio://${srv.id}`,
+            {const st = $derived(
+              testStatuses?.find((s) => s.url === `stdio://${srv.id}`),
             )}
             <li class="stdio-item">
               <label class="checkbox-label">

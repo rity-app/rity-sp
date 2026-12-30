@@ -551,8 +551,7 @@
       {#each TABS as t (t.id)}
         <button
           type="button"
-          class="settings-tab"
-          class:active={ui.settingsTab === t.id}
+          class={["settings-tab", ui.settingsTab === t.id && "active"]}
           data-settings-tab={t.id}
           role="tab"
           aria-selected={ui.settingsTab === t.id}
