@@ -15,6 +15,7 @@ import { inferProvider, PROVIDERS } from "./config.ts";
 import { refreshDayContext } from "./date.ts";
 import {
   clearDiagnosticErrors,
+  createDiagnosticTurnId,
   fingerprintSecret,
   getDiagnosticErrors,
   getDiagnosticLogs,
@@ -223,7 +224,9 @@ async function handleRunTurn(msg: RunTurnPayload): Promise<void> {
     return;
   }
 
+  const turnId = createDiagnosticTurnId();
   logDiagnostic("info", "host:runTurn", "Starting turn", {
+    turnId,
     convId: msg.convId,
     provider: hostProvider,
     model: hostConfig.model || "",
@@ -296,7 +299,8 @@ async function handleRunTurn(msg: RunTurnPayload): Promise<void> {
           outcome.status = "aborted";
         } else if (ev.type === "error") {
           outcome.status = "error";
-          recordDiagnosticError("host:runTurn", ev.message || "Unknown error", {
+          logDiagnostic("debug", "host:runTurn", "Turn error relayed", {
+            turnId,
             convId: msg.convId,
           });
         }
@@ -304,12 +308,11 @@ async function handleRunTurn(msg: RunTurnPayload): Promise<void> {
       },
     });
   } finally {
-    logDiagnostic(
-      outcome.status === "error" ? "error" : "info",
-      "host:runTurn",
-      `Turn finished (${outcome.status})`,
-      { convId: msg.convId, outcome: outcome.status },
-    );
+    logDiagnostic("info", "host:runTurn", `Turn finished (${outcome.status})`, {
+      turnId,
+      convId: msg.convId,
+      outcome: outcome.status,
+    });
     const finishedConvId = activeRun?.convId;
     const hadIframe = Boolean(getActiveIframeSource());
     activeRun = null;
@@ -551,6 +554,15 @@ function setupMessageBridge(): void {
         try {
           if (op === "get") {
             if (typeof PluginAPI.getSecret !== "function") {
+              logDiagnostic(
+                "warn",
+                "bridge:secret",
+                "Host getSecret unavailable",
+                {
+                  op,
+                  key,
+                },
+              );
               postToIframe({
                 type: "secret-response",
                 requestId,
@@ -568,6 +580,15 @@ function setupMessageBridge(): void {
             });
           } else if (op === "set") {
             if (typeof PluginAPI.setSecret !== "function") {
+              logDiagnostic(
+                "warn",
+                "bridge:secret",
+                "Host setSecret unavailable",
+                {
+                  op,
+                  key,
+                },
+              );
               postToIframe({
                 type: "secret-response",
                 requestId,
@@ -577,6 +598,11 @@ function setupMessageBridge(): void {
               break;
             }
             await PluginAPI.setSecret(key, value ?? "");
+            logDiagnostic("debug", "bridge:secret", "secret:set ok", {
+              op,
+              key,
+              keyInfo: fingerprintSecret(value),
+            });
             postToIframe({ type: "secret-response", requestId, ok: true });
           } else {
             if (typeof PluginAPI.deleteSecret === "function") {
@@ -584,6 +610,12 @@ function setupMessageBridge(): void {
             } else if (typeof PluginAPI.setSecret === "function") {
               await PluginAPI.setSecret(key, "");
             } else {
+              logDiagnostic(
+                "warn",
+                "bridge:secret",
+                "Host deleteSecret unavailable",
+                { op, key },
+              );
               postToIframe({
                 type: "secret-response",
                 requestId,
@@ -592,9 +624,14 @@ function setupMessageBridge(): void {
               });
               break;
             }
+            logDiagnostic("debug", "bridge:secret", "secret:delete ok", {
+              op,
+              key,
+            });
             postToIframe({ type: "secret-response", requestId, ok: true });
           }
         } catch (err) {
+          recordDiagnosticError("bridge:secret", err, { op, key });
           postToIframe({
             type: "secret-response",
             requestId,
@@ -755,6 +792,7 @@ export function registerHostFeatures(): void {
       if (persistedDataTimer) clearTimeout(persistedDataTimer);
       persistedDataTimer = setTimeout(async () => {
         persistedDataTimer = null;
+        logDiagnostic("debug", "host:sync", "persistedDataChanged");
         try {
           await refreshHostConfigAndMcp(false, true);
         } catch {}

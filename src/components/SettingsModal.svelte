@@ -131,6 +131,14 @@
   function buildDebugDumpObject() {
     const activeHost = getActiveHost();
     const rawApi = activeHost?.rawPluginApi;
+    const secretsMode = activeHost?.secretsAvailable
+      ? "bridge"
+      : typeof rawApi?.getSecret === "function" &&
+          typeof rawApi?.setSecret === "function"
+        ? "native"
+        : activeHost && !rawApi
+          ? "embed"
+          : "localStorage-fallback";
     return generateDiagnosticDump({
       config: ui.config,
       messages: ui.messages,
@@ -160,6 +168,7 @@
           typeof activeHost?.workspace.downloadFile === "function",
         hasHttpFetch: typeof activeHost?.http.fetch === "function",
       },
+      secretsMode,
       errorBanner: ui.errorBanner,
     });
   }

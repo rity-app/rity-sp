@@ -1,5 +1,6 @@
 // Native HTTP / SSE Model Context Protocol (MCP) Client for Browser/iFrame Sandboxes
 
+import { logDiagnostic, sanitizeUrlForDiagnostics } from "./diagnostics.ts";
 import type {
   McpServerStatus,
   McpStdioServerConfig,
@@ -523,6 +524,7 @@ async function connectStdioMcpServer(
   cfg: McpStdioServerConfig,
 ): Promise<McpServerState> {
   const key = makeStdioKey(cfg);
+  const startedAt = Date.now();
   const prev = mcpServers.get(key);
   if (prev) closeServerTransport(prev);
 
@@ -562,10 +564,20 @@ async function connectStdioMcpServer(
     const listResult = res.result as { tools?: RawMcpTool[] } | null;
     serverState.tools = mapRawMcpTools(key, listResult?.tools || []);
     serverState.status = "connected";
+    logDiagnostic("info", "mcp:stdio", "Connected stdio MCP", {
+      server: key,
+      toolCount: serverState.tools.length,
+      durationMs: Date.now() - startedAt,
+    });
   } catch (e) {
     closeServerTransport(serverState);
     serverState.status = "error";
     serverState.error = e instanceof Error ? e.message : String(e);
+    logDiagnostic("error", "mcp:stdio", "stdio MCP connection failed", {
+      server: key,
+      durationMs: Date.now() - startedAt,
+      error: serverState.error,
+    });
   }
   return serverState;
 }
@@ -577,6 +589,8 @@ async function connectMcpServer(
     fetchImpl = fetch,
   }: { authToken?: string | null; fetchImpl?: typeof fetch } = {},
 ): Promise<McpServerState> {
+  const startedAt = Date.now();
+  const safeUrl = sanitizeUrlForDiagnostics(url, url);
   const prev = mcpServers.get(url);
   if (prev) closeServerTransport(prev);
 
@@ -705,10 +719,21 @@ async function connectMcpServer(
     const rawTools = listResult?.tools || [];
     serverState.tools = mapRawMcpTools(url, rawTools);
     serverState.status = "connected";
+    logDiagnostic("info", "mcp:http", "Connected MCP", {
+      url: safeUrl,
+      toolCount: serverState.tools.length,
+      stateless: serverState.statelessMode,
+      durationMs: Date.now() - startedAt,
+    });
   } catch (e) {
     closeServerTransport(serverState);
     serverState.status = "error";
     serverState.error = e instanceof Error ? e.message : String(e);
+    logDiagnostic("error", "mcp:http", "MCP connection failed", {
+      url: safeUrl,
+      durationMs: Date.now() - startedAt,
+      error: serverState.error,
+    });
   }
   return serverState;
 }
@@ -832,6 +857,11 @@ export async function executeMcpTool(
           },
         });
         if (!res.ok) {
+          logDiagnostic("warn", "mcp:stdio", "stdio MCP tool failed", {
+            server: srv.url,
+            tool: found.originalName,
+            error: res.error || "MCP stdio tool call failed",
+          });
           return { error: res.error || "MCP stdio tool call failed" };
         }
         return res.result;

@@ -11,6 +11,8 @@ import {
   ingestHostDiagnosticLogs,
   installGlobalErrorCapture,
   logDiagnostic,
+  logDiagnosticOnceChanged,
+  recordBridgeDiagnosticState,
   recordDiagnosticError,
   redactSensitiveText,
   sanitizeUrlForDiagnostics,
@@ -339,4 +341,78 @@ test("fetchWithRetry records safe response debugging headers on non-OK HTTP resp
     "x-request-id": "req-123",
     "cf-ray": "abc-CDG",
   });
+});
+
+test("loadProviderApiKey emits storage:keyDrift on mismatched local key and deduplicates unchanged reads", async () => {
+  localStorage.setItem(
+    "ai-assistant-api-key:openrouter",
+    "sk-or-v1-local-93c1",
+  );
+  const api = {
+    getSecret: async () => "sk-or-v1-secret-1c36",
+  };
+  await loadProviderApiKey(api, "openrouter");
+  await loadProviderApiKey(api, "openrouter");
+
+  const logs = getDiagnosticLogs();
+  const driftLogs = logs.filter((l) => l.source === "storage:keyDrift");
+  assert.strictEqual(driftLogs.length, 1);
+  assert.strictEqual(driftLogs[0]?.level, "warn");
+  assert.strictEqual(driftLogs[0]?.data?.secretLast4, "1c36");
+  assert.strictEqual(driftLogs[0]?.data?.localLast4, "93c1");
+
+  const loadLogs = logs.filter((l) => l.source === "storage:loadApiKey");
+  assert.strictEqual(loadLogs.length, 1);
+});
+
+test("generateDiagnosticDump includes secrets and bridge triage header and preserves bridge state on clear", () => {
+  recordBridgeDiagnosticState({
+    handshake: "ok",
+    handshakeMs: 12,
+    lastPersistedSyncAt: "2026-12-30T23:30:00.000Z",
+  });
+  const hostFp = fingerprintSecret("sk-or-v1-samekey-93c1", "secret-store");
+  ingestHostDiagnosticLogs([
+    {
+      id: 1,
+      ts: "2026-12-30T23:30:01.000Z",
+      level: "debug",
+      origin: "host",
+      source: "storage:loadApiKey",
+      message: "Loaded provider API key",
+      data: { keyInfo: hostFp },
+    },
+  ]);
+
+  const dump = generateDiagnosticDump({
+    config: {
+      provider: "openrouter",
+      apiKey: "sk-or-v1-samekey-93c1",
+      model: "deepseek/deepseek-v4.1-flash-1214",
+    },
+    hostAvailable: true,
+    secretsMode: "bridge",
+  });
+  assert.strictEqual(dump.secrets.mode, "bridge");
+  assert.strictEqual(dump.secrets.inSync, true);
+  assert.strictEqual(dump.secrets.host?.last4, "93c1");
+  assert.strictEqual(dump.bridge.handshake, "ok");
+  assert.strictEqual(dump.bridge.handshakeMs, 12);
+  assert.strictEqual(
+    dump.bridge.lastPersistedSyncAt,
+    "2026-12-30T23:30:00.000Z",
+  );
+
+  // clearDiagnosticErrors resets log deduplication signatures without wiping bridge.handshake
+  logDiagnosticOnceChanged("scope-a", "sig-1", "info", "test", "first");
+  assert.strictEqual(
+    logDiagnosticOnceChanged("scope-a", "sig-1", "info", "test", "dup"),
+    null,
+  );
+  clearDiagnosticErrors();
+  const afterClear = generateDiagnosticDump({ config: {} });
+  assert.strictEqual(afterClear.bridge.handshake, "ok");
+  assert.ok(
+    logDiagnosticOnceChanged("scope-a", "sig-1", "info", "test", "again"),
+  );
 });

@@ -15,9 +15,9 @@ import {
   setDayContext,
 } from "./date.ts";
 import {
+  createDiagnosticTurnId,
   fingerprintSecret,
   logDiagnostic,
-  recordDiagnosticError,
 } from "./diagnostics.ts";
 import { type HostAdapter, resolveHostAdapter } from "./host-adapter.ts";
 import { getMcpStatusSummary, isMcpTool, isReadOnlyMcpTool } from "./mcp.ts";
@@ -753,8 +753,10 @@ export async function runAgentTurn({
 
   const maxRounds = 10;
   let round = 0;
+  const turnId = createDiagnosticTurnId();
 
   logDiagnostic("info", "agent:turn", "Turn started", {
+    turnId,
     convId,
     mode: currentMode,
     provider: config?.provider || "",
@@ -865,6 +867,7 @@ export async function runAgentTurn({
               }
             }
             emitThinking(`Running ${tc.function.name}...`);
+            const toolStart = Date.now();
             const result = parseError
               ? { error: parseError }
               : await executeTool(
@@ -887,6 +890,19 @@ export async function runAgentTurn({
             const ok = Boolean(result && !res.error);
             if (!ok) {
               hasFailedTool = true;
+              logDiagnostic(
+                "warn",
+                "agent:tool",
+                `Tool error: ${tc.function.name}`,
+                {
+                  turnId,
+                  convId,
+                  round,
+                  tool: tc.function.name,
+                  durationMs: Date.now() - toolStart,
+                  error: typeof res.error === "string" ? res.error : "unknown",
+                },
+              );
             }
             if (ok && tc.function.name === "propose_actions" && res._proposal) {
               turnProposal = res._proposal as ActionProposal;
@@ -1181,13 +1197,16 @@ export async function runAgentTurn({
         ...(hasTurnMeta ? { meta: turnMeta } : {}),
       });
       logDiagnostic("info", "agent:turn", "Turn aborted", {
+        turnId,
         convId,
         round,
         actionCount: allActions.length,
       });
     } else {
       const errMsg = e instanceof Error ? e.message : String(e);
-      recordDiagnosticError("agent:turn", errMsg, {
+      const alreadyLogged = e instanceof Error && e.name === "HttpError";
+      logDiagnostic(alreadyLogged ? "debug" : "error", "agent:turn", errMsg, {
+        turnId,
         convId,
         round,
         provider: config?.provider || "",

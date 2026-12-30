@@ -26,8 +26,11 @@ import {
 } from "./conversations.ts";
 import { setDayContext } from "./date.ts";
 import {
+  fingerprintSecret,
   ingestHostDiagnosticLogs,
   installGlobalErrorCapture,
+  logDiagnostic,
+  recordBridgeDiagnosticState,
   recordDiagnosticError,
 } from "./diagnostics.ts";
 import {
@@ -118,13 +121,40 @@ function requestHostSecret(
   key: string,
   value?: string,
 ): Promise<string | null> {
+  const startedAt = Date.now();
   return new Promise((resolve, reject) => {
     const requestId = `sec_${Date.now()}_${++secretReqSeq}`;
     const timer = setTimeout(() => {
       pendingSecretRequests.delete(requestId);
+      recordDiagnosticError("bridge:secret", `Host secret ${op} timed out`, {
+        op,
+        key,
+        durationMs: Date.now() - startedAt,
+      });
       reject(new Error(`Host secret ${op} timed out`));
     }, 5000);
-    pendingSecretRequests.set(requestId, { resolve, reject, timer });
+    pendingSecretRequests.set(requestId, {
+      resolve: (res) => {
+        logDiagnostic("debug", "bridge:secret", `secret:${op} ok`, {
+          op,
+          key,
+          durationMs: Date.now() - startedAt,
+          ...(op === "get" || op === "set"
+            ? { keyInfo: fingerprintSecret(op === "set" ? value : res) }
+            : {}),
+        });
+        resolve(res);
+      },
+      reject: (err) => {
+        recordDiagnosticError("bridge:secret", err, {
+          op,
+          key,
+          durationMs: Date.now() - startedAt,
+        });
+        reject(err);
+      },
+      timer,
+    });
     const sent = postToHost({
       type: "secret-request",
       requestId,
@@ -135,6 +165,10 @@ function requestHostSecret(
     if (!sent) {
       clearTimeout(timer);
       pendingSecretRequests.delete(requestId);
+      recordDiagnosticError("bridge:secret", "Host bridge unavailable", {
+        op,
+        key,
+      });
       reject(new Error("Host bridge unavailable"));
     }
   });
@@ -265,6 +299,15 @@ function checkConfigReady(
     return { ok: false, reason: "Select a model in Settings." };
   }
   return { ok: true };
+}
+
+function reportConfigNotReady(action: string, reason: string): void {
+  ui.configWarning = true;
+  logDiagnostic("warn", "ui:blocked", `Blocked ${action}: ${reason}`, {
+    action,
+    reason: reason.includes("model") ? "missing-model" : "missing-api-key",
+  });
+  showSnack(reason, "ERROR");
 }
 
 async function buildContext(): Promise<void> {
@@ -543,7 +586,9 @@ function handleAgentUiEvent(ev: ExtendedAgentEvent): void {
       cancelPendingStreamRaf();
       ui.thinkingLabel = null;
       ui.streamingRun = null;
-      recordDiagnosticError("agent", ev.message || "Unknown error");
+      if (!ui.hostAvailable) {
+        recordDiagnosticError("agent", ev.message || "Unknown error");
+      }
       ui.errorBanner = ev.message || "Unknown error";
       break;
 
@@ -636,8 +681,7 @@ async function compactConversation(extraInstruction = ""): Promise<void> {
   }
   const ready = checkConfigReady(ui.config);
   if (!ready.ok) {
-    ui.configWarning = true;
-    showSnack(ready.reason, "ERROR");
+    reportConfigNotReady("compact", ready.reason);
     return;
   }
   const convs = ui.conversations;
@@ -720,8 +764,7 @@ async function sendMessage(
 
   const ready = checkConfigReady(ui.config);
   if (!ready.ok) {
-    ui.configWarning = true;
-    showSnack(ready.reason, "ERROR");
+    reportConfigNotReady("send", ready.reason);
     return;
   }
 
@@ -977,13 +1020,18 @@ function buildActions(): AppControllerActions {
       }
       const ready = checkConfigReady(ui.config);
       if (!ready.ok) {
-        ui.configWarning = true;
-        showSnack(ready.reason, "ERROR");
+        reportConfigNotReady("editRerun", ready.reason);
         return;
       }
       const removed = list.slice(idx);
+      const beforeCount = list.length;
       if (!(await maybeRevertDeletedTurnActions(removed))) return;
       list.splice(idx);
+      logDiagnostic("info", "chat:editRerun", "Edited and reran turn", {
+        beforeCount,
+        afterCount: list.length,
+        attachmentCount: origAttachments.length,
+      });
       ui.messages = list;
       await persistActiveMessages();
       await sendMessage(trimmed, origAttachments);
@@ -998,6 +1046,10 @@ function buildActions(): AppControllerActions {
       if (!target) return;
       if (!(await maybeRevertDeletedTurnActions([target]))) return;
       list.splice(idx, 1);
+      logDiagnostic("info", "chat:delete", "Deleted message", {
+        beforeCount: list.length + 1,
+        afterCount: list.length,
+      });
       ui.messages = pruneOrphanedToolMessages(list);
       await persistActiveMessages();
       showSnack("Message deleted");
@@ -1012,6 +1064,10 @@ function buildActions(): AppControllerActions {
       const removed = list.slice(idx);
       if (!(await maybeRevertDeletedTurnActions(removed))) return;
       list.splice(idx);
+      logDiagnostic("info", "chat:deleteBelow", "Deleted from message onward", {
+        beforeCount: list.length + removed.length,
+        afterCount: list.length,
+      });
       ui.messages = pruneOrphanedToolMessages(list);
       await persistActiveMessages();
       showSnack("Deleted from selected message onward");
@@ -1038,13 +1094,18 @@ function buildActions(): AppControllerActions {
       }
       const ready = checkConfigReady(ui.config);
       if (!ready.ok) {
-        ui.configWarning = true;
-        showSnack(ready.reason, "ERROR");
+        reportConfigNotReady("retry", ready.reason);
         return;
       }
       const removed = list.slice(targetUserIdx);
+      const beforeCount = list.length;
       if (!(await maybeRevertDeletedTurnActions(removed))) return;
       list.splice(targetUserIdx);
+      logDiagnostic("info", "chat:rerun", "Rerunning from user message", {
+        beforeCount,
+        afterCount: list.length,
+        attachmentCount: origAttachments.length,
+      });
       ui.messages = list;
       await persistActiveMessages();
       await sendMessage(promptText, origAttachments);
@@ -1265,6 +1326,10 @@ function scheduleDataChangedRefresh(): void {
 }
 
 async function handlePersistedDataChangedEvent(): Promise<void> {
+  recordBridgeDiagnosticState({
+    lastPersistedSyncAt: new Date().toISOString(),
+  });
+  logDiagnostic("debug", "bridge:sync", "persistedDataChanged");
   const host = getAppHostAdapter();
   ui.workingMemory = await loadMemory(host);
   ui.config = await loadConfig(host);
@@ -1364,19 +1429,36 @@ function setupHostMessageListener(): void {
 function performHostHandshake(
   timeoutMs = 250,
 ): Promise<HostStatePayload | null> {
+  const startedAt = Date.now();
   return new Promise((resolve) => {
     if (!postToHost({ type: "handshake" })) {
+      recordBridgeDiagnosticState({
+        handshake: "standalone",
+        handshakeMs: null,
+      });
       resolve(null);
       return;
     }
     const timer = setTimeout(() => {
       if (handshakeResolve) {
         handshakeResolve = null;
+        const handshakeMs = Date.now() - startedAt;
+        recordBridgeDiagnosticState({ handshake: "timeout", handshakeMs });
+        logDiagnostic("warn", "bridge:handshake", "Handshake timed out", {
+          timeoutMs,
+          durationMs: handshakeMs,
+        });
         resolve(null);
       }
     }, timeoutMs);
     handshakeResolve = (data) => {
       clearTimeout(timer);
+      const handshakeMs = Date.now() - startedAt;
+      recordBridgeDiagnosticState({ handshake: "ok", handshakeMs });
+      logDiagnostic("info", "bridge:handshake", "Handshake ok", {
+        durationMs: handshakeMs,
+        hasActiveRun: Boolean(data?.activeRun),
+      });
       resolve(data);
     };
   });

@@ -2,6 +2,7 @@ import { getProviderSecretKey, SECRET_API_KEY } from "../config.ts";
 import {
   fingerprintSecret,
   logDiagnostic,
+  logDiagnosticOnceChanged,
   recordDiagnosticError,
 } from "../diagnostics.ts";
 import type { ProviderId } from "../types.ts";
@@ -61,18 +62,45 @@ export async function loadProviderApiKey(
   if (apiKey) {
     if (typeof localStorage !== "undefined") {
       try {
-        localStorage.removeItem(localKey);
+        const localVal = localStorage.getItem(localKey);
+        if (localVal) {
+          const secretFp = fingerprintSecret(apiKey, keySource);
+          const localFp = fingerprintSecret(localVal, "localStorage");
+          if (localFp.fp !== secretFp.fp) {
+            logDiagnostic(
+              "warn",
+              "storage:keyDrift",
+              "Discarding local fallback key that differs from secret-store",
+              {
+                provider,
+                secretFp: secretFp.fp,
+                secretLast4: secretFp.last4,
+                localFp: localFp.fp,
+                localLast4: localFp.last4,
+              },
+            );
+          }
+          localStorage.removeItem(localKey);
+        }
       } catch (e) {
         recordDiagnosticError("storage:removeLocalApiKey", e);
       }
     }
-    logDiagnostic("debug", "storage:loadApiKey", "Loaded provider API key", {
-      provider,
-      hasGetSecret,
-      secretStoreResult,
-      source: keySource,
-      keyInfo: fingerprintSecret(apiKey, keySource),
-    });
+    const keyInfo = fingerprintSecret(apiKey, keySource);
+    logDiagnosticOnceChanged(
+      `loadApiKey:${provider}`,
+      `${hasGetSecret}|${secretStoreResult}|${keySource}|${keyInfo.fp ?? ""}`,
+      "debug",
+      "storage:loadApiKey",
+      "Loaded provider API key",
+      {
+        provider,
+        hasGetSecret,
+        secretStoreResult,
+        source: keySource,
+        keyInfo,
+      },
+    );
     return apiKey;
   }
 
@@ -124,7 +152,10 @@ export async function loadProviderApiKey(
     }
   }
 
-  logDiagnostic(
+  const keyInfo = fingerprintSecret(apiKey, keySource);
+  logDiagnosticOnceChanged(
+    `loadApiKey:${provider}`,
+    `${hasGetSecret}|${secretStoreResult}|${secretStoreFailedOrMissing}|${keySource}|${keyInfo.fp ?? ""}`,
     apiKey ? "info" : "debug",
     "storage:loadApiKey",
     apiKey ? "Loaded provider API key" : "No provider API key found",
@@ -134,7 +165,7 @@ export async function loadProviderApiKey(
       secretStoreResult,
       secretStoreFailedOrMissing,
       source: keySource,
-      keyInfo: fingerprintSecret(apiKey, keySource),
+      keyInfo,
     },
   );
   return apiKey || "";

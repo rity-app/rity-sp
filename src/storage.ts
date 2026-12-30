@@ -11,6 +11,7 @@ import {
 import {
   fingerprintSecret,
   logDiagnostic,
+  logDiagnosticOnceChanged,
   recordDiagnosticError,
 } from "./diagnostics.ts";
 import {
@@ -218,7 +219,10 @@ export async function loadConfig(
     const mcpStdioServers = loadLocalMcpStdioServers();
 
     applyConversationSyncSetting(cfg);
-    logDiagnostic(
+    const keyInfo = fingerprintSecret(apiKey);
+    logDiagnosticOnceChanged(
+      "loadConfig",
+      `${provider}|${cfg?.model || ""}|${keyed}|${Boolean(cfg)}|${keyInfo.fp ?? ""}|${Object.keys(mcpAuthTokens).length}|${mcpStdioServers.length}`,
       cfg || apiKey || mcpStdioServers.length > 0 ? "info" : "debug",
       "storage:loadConfig",
       "Loaded config",
@@ -227,7 +231,7 @@ export async function loadConfig(
         model: cfg?.model || "",
         keyedSync: keyed,
         hadConfig: Boolean(cfg),
-        keyInfo: fingerprintSecret(apiKey),
+        keyInfo,
         mcpTokenCount: Object.keys(mcpAuthTokens).length,
         mcpStdioCount: mcpStdioServers.length,
       },

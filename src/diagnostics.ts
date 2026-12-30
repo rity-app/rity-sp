@@ -43,6 +43,14 @@ interface DiagnosticCapabilities {
   hasHttpFetch: boolean;
 }
 
+type SecretsMode = "native" | "bridge" | "localStorage-fallback" | "embed";
+
+interface BridgeDiagnosticState {
+  handshake: "ok" | "timeout" | "standalone";
+  handshakeMs: number | null;
+  lastPersistedSyncAt: string | null;
+}
+
 export interface DiagnosticLogSummary {
   total: number;
   errorCount: number;
@@ -51,7 +59,7 @@ export interface DiagnosticLogSummary {
 }
 
 const MAX_LOG_ENTRIES = 200;
-const MAX_ERROR_ENTRIES = 25;
+const MAX_ERROR_ENTRIES = 15;
 const MAX_MSG_LEN = 320;
 const MAX_DATA_DEPTH = 4;
 const MAX_DATA_KEYS = 30;
@@ -62,12 +70,20 @@ const SENSITIVE_KEY_RE =
 
 let currentOrigin: LogOrigin = "iframe";
 let nextLogId = 1;
+let nextTurnSeq = 1;
 let logSink: ((entry: DiagnosticLogEntry) => void) | null = null;
 let globalCaptureCleanup: (() => void) | null = null;
+let lastHostKeyInfo: SecretFingerprint | null = null;
+const lastBridgeState: BridgeDiagnosticState = {
+  handshake: "standalone",
+  handshakeMs: null,
+  lastPersistedSyncAt: null,
+};
 
 const logBuffer: DiagnosticLogEntry[] = [];
 const errorBuffer: DiagnosticLogEntry[] = [];
 const ingestedHostKeys = new Set<string>();
+const lastSigByScope = new Map<string, string>();
 
 function fnv1aHex(input: string): string {
   let hash = 0x811c9dc5;
@@ -162,7 +178,7 @@ export function sanitizeUrlForDiagnostics(
   }
 }
 
-function isSafeFingerprintObject(val: unknown): boolean {
+function isSafeFingerprintObject(val: unknown): val is SecretFingerprint {
   if (!val || typeof val !== "object" || Array.isArray(val)) return false;
   const rec = val as Record<string, unknown>;
   return (
@@ -293,6 +309,40 @@ export function logDiagnostic(
   return entry;
 }
 
+export function logDiagnosticOnceChanged(
+  scope: string,
+  signature: string,
+  level: LogLevel,
+  source: string,
+  message: unknown,
+  data?: Record<string, unknown>,
+): DiagnosticLogEntry | null {
+  if (lastSigByScope.get(scope) === signature) {
+    return null;
+  }
+  lastSigByScope.set(scope, signature);
+  return data
+    ? logDiagnostic(level, source, message, data)
+    : logDiagnostic(level, source, message);
+}
+
+export function createDiagnosticTurnId(): string {
+  return `t_${nextTurnSeq++}`;
+}
+
+export function recordBridgeDiagnosticState(
+  patch: Partial<BridgeDiagnosticState>,
+): void {
+  if (patch.handshake !== undefined)
+    lastBridgeState.handshake = patch.handshake;
+  if (patch.handshakeMs !== undefined) {
+    lastBridgeState.handshakeMs = patch.handshakeMs;
+  }
+  if (patch.lastPersistedSyncAt !== undefined) {
+    lastBridgeState.lastPersistedSyncAt = patch.lastPersistedSyncAt;
+  }
+}
+
 export function recordDiagnosticError(
   source: string,
   message: unknown,
@@ -338,6 +388,15 @@ export function ingestHostDiagnosticLogs(
       if (first !== undefined) ingestedHostKeys.delete(first);
     }
     const safeData = redactData(raw.data);
+    if (
+      safeData &&
+      (normSource === "storage:loadApiKey" ||
+        normSource === "storage:saveApiKey" ||
+        normSource === "host:runTurn") &&
+      isSafeFingerprintObject(safeData.keyInfo)
+    ) {
+      lastHostKeyInfo = safeData.keyInfo;
+    }
     const entry: DiagnosticLogEntry = {
       id: normId ?? nextLogId++,
       ts: normTs || new Date().toISOString(),
@@ -395,6 +454,7 @@ export function clearDiagnosticErrors(): void {
   logBuffer.length = 0;
   errorBuffer.length = 0;
   ingestedHostKeys.clear();
+  lastSigByScope.clear();
 }
 
 export function installGlobalErrorCapture(origin: LogOrigin): () => void {
@@ -450,6 +510,7 @@ export interface DiagnosticDumpParams {
   } | null;
   userAgent?: string;
   capabilities?: DiagnosticCapabilities | null;
+  secretsMode?: SecretsMode;
   errorBanner?: string | null;
 }
 
@@ -470,6 +531,7 @@ export function generateDiagnosticDump({
   hostCfg = null,
   userAgent = "",
   capabilities = null,
+  secretsMode,
   errorBanner = null,
 }: DiagnosticDumpParams) {
   const provider = inferProvider(config);
@@ -511,6 +573,12 @@ export function generateDiagnosticDump({
 
   const recentLogs = getDiagnosticLogs();
   const recentErrors = getDiagnosticErrors();
+  const iframeKey = fingerprintSecret(config?.apiKey);
+  const secretsInSync =
+    lastHostKeyInfo === null
+      ? null
+      : iframeKey.fp === lastHostKeyInfo.fp &&
+        iframeKey.present === lastHostKeyInfo.present;
 
   return {
     schemaVersion: 2,
@@ -528,7 +596,18 @@ export function generateDiagnosticDump({
     provider,
     model: config?.model || "",
     baseUrl: sanitizeUrlForDiagnostics(config?.baseUrl),
-    apiKeyStatus: fingerprintSecret(config?.apiKey),
+    apiKeyStatus: iframeKey,
+    secrets: {
+      mode: secretsMode ?? (hostAvailable ? "bridge" : "localStorage-fallback"),
+      iframe: iframeKey,
+      host: lastHostKeyInfo,
+      inSync: secretsInSync,
+    },
+    bridge: {
+      handshake: lastBridgeState.handshake,
+      handshakeMs: lastBridgeState.handshakeMs,
+      lastPersistedSyncAt: lastBridgeState.lastPersistedSyncAt,
+    },
     capabilities,
     runtime: {
       online: typeof navigator !== "undefined" ? navigator.onLine : null,
