@@ -166,6 +166,22 @@ test("saveConfig stores apiKey in setSecret without writing localStorage, delete
   const loadedFallback = await loadConfig(noSecretAPI);
   assert.strictEqual(loadedFallback?.apiKey, "sk-fallback-789");
 
+  // Same fallback must work when wrapped with createSpHostAdapter(noSecretAPI),
+  // which previously masked missing secret APIs behind no-op wrapper functions.
+  delete localStore["ai-assistant-api-key:openrouter"];
+  const wrappedNoSecretHost = createSpHostAdapter(noSecretAPI);
+  await saveConfig(wrappedNoSecretHost, {
+    provider: "openrouter",
+    apiKey: "sk-host-fallback-123",
+    model: "google/gemini-3.8-flash",
+  });
+  assert.strictEqual(
+    localStore["ai-assistant-api-key:openrouter"],
+    "sk-host-fallback-123",
+  );
+  const loadedWrappedFallback = await loadConfig(wrappedNoSecretHost);
+  assert.strictEqual(loadedWrappedFallback?.apiKey, "sk-host-fallback-123");
+
   // When setSecret/getSecret throw, localStorage fallback also works.
   const throwingSecretAPI = {
     loadSyncedData: async (k = "__default__") => syncedStore[k] ?? null,

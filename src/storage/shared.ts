@@ -34,15 +34,25 @@ export function applyConversationSyncSetting(cfg: PluginConfig | null): void {
 
 export function toStorageApi(input: StorageInput): StoragePluginAPI {
   if (!isHostAdapter(input)) return input;
-  return {
+  const raw = input.rawPluginApi;
+  const hasRaw = raw !== undefined;
+  const storage: StoragePluginAPI = {
     loadSyncedData: (key?: string) => input.storage.get(key),
     persistDataSynced: (data: string, key?: string) =>
       input.storage.set(data, key),
     listSyncedDataKeys: (prefix?: string) => input.storage.listKeys(prefix),
-    getSecret: (key: string) => input.secrets.get(key),
-    setSecret: (key: string, value: string) => input.secrets.set(key, value),
-    deleteSecret: (key: string) => input.secrets.delete(key),
   };
+  if (!hasRaw || typeof raw.getSecret === "function") {
+    storage.getSecret = (key: string) => input.secrets.get(key);
+  }
+  if (!hasRaw || typeof raw.setSecret === "function") {
+    storage.setSecret = (key: string, value: string) =>
+      input.secrets.set(key, value);
+  }
+  if (!hasRaw || typeof raw.deleteSecret === "function") {
+    storage.deleteSecret = (key: string) => input.secrets.delete(key);
+  }
+  return storage;
 }
 
 let storageWriteQueue: Promise<unknown> = Promise.resolve();
