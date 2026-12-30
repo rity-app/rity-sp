@@ -195,3 +195,13 @@ pnpm test                  # vp test run (Vitest 5 + @testing-library/svelte + j
 pnpm run scan:secrets      # gitleaks detect
 pnpm run scan:vulns        # trivy fs --config trivy.yaml .
 ```
+
+## Writing Style (Public Docs, PRs, Commits, UI Copy)
+
+- Write plainly and directly. Use `is`, `are`, and `has` instead of `serves as`, `stands as`, `boasts`, `features`, or `offers`.
+- Cut puffery and filler: avoid `crucial`, `pivotal`, `vital`, `robust`, `seamless`, `streamlined`, `comprehensive`, `meticulous`, `delve`, `underscore`, `highlight`, `showcase`, `foster`, `enhance`, `align with`, `tapestry`, `landscape`, `testament`, and sentence-opening `Additionally`.
+- Avoid formulaic structures: no "not just X, it's Y", no forced rule-of-three lists, and no trailing `-ing` commentary ("..., ensuring clarity").
+- Limit em dashes (`—`). Use periods, commas, or parentheses instead.
+- Use sentence case for headings, straight quotes (`"` / `'`), and skip decorative emoji in headings and lists.
+- Never write chatbot filler or procedural self-praise in commits and PRs ("preserved X while improving clarity"). State what changed and why.
+- Do not leave placeholder notes or `<!-- TODO before publishing -->` comments in committed files.
