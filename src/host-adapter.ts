@@ -64,6 +64,8 @@ export interface HostAdapter {
     set: (key: string, value: string) => Promise<void>;
     delete: (key: string) => Promise<void>;
   };
+  /** True when secrets are backed by a live host secret store (e.g. IPC bridge). */
+  secretsAvailable?: boolean;
   http: {
     fetch: typeof fetch;
   };

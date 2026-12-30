@@ -400,7 +400,7 @@ describe("Svelte 5 UI DOM tests", () => {
     expect(document.querySelector("#cfg-orAllowFallbacks")).toBeTruthy();
     expect(document.querySelector("#cfg-orWebEngine")).toBeTruthy();
 
-    // Switch to export tab and verify Copy Markdown, Download Debug JSON & debug-log-textarea
+    // Switch to export tab and verify minimal Export/Import, Download & debug-log-textarea
     const exportTab = document.querySelector<HTMLButtonElement>(
       '[data-settings-tab="export"]',
     );
@@ -408,8 +408,10 @@ describe("Svelte 5 UI DOM tests", () => {
     if (exportTab) await fireEvent.click(exportTab);
 
     await waitFor(() =>
-      expect(document.querySelector("#cfg-export-copy-md")).toBeTruthy(),
+      expect(document.querySelector("#cfg-export-sessions")).toBeTruthy(),
     );
+    expect(document.querySelector("#cfg-import-sessions")).toBeTruthy();
+    expect(document.querySelector("#cfg-export-copy-md")).toBeNull();
     expect(document.querySelector("#cfg-debug-download")).toBeTruthy();
     expect(
       document.querySelector("textarea#debug-log-content.debug-log-textarea"),

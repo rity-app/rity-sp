@@ -103,6 +103,42 @@ let streamingDraftText = "";
 let lastDraftBackupAt = 0;
 let pendingStreamRun: StreamingRunView | null = null;
 let streamRafId: number | null = null;
+let secretReqSeq = 0;
+const pendingSecretRequests = new Map<
+  string,
+  {
+    resolve: (value: string | null) => void;
+    reject: (err: Error) => void;
+    timer: ReturnType<typeof setTimeout>;
+  }
+>();
+
+function requestHostSecret(
+  op: "get" | "set" | "delete",
+  key: string,
+  value?: string,
+): Promise<string | null> {
+  return new Promise((resolve, reject) => {
+    const requestId = `sec_${Date.now()}_${++secretReqSeq}`;
+    const timer = setTimeout(() => {
+      pendingSecretRequests.delete(requestId);
+      reject(new Error(`Host secret ${op} timed out`));
+    }, 5000);
+    pendingSecretRequests.set(requestId, { resolve, reject, timer });
+    const sent = postToHost({
+      type: "secret-request",
+      requestId,
+      op,
+      key,
+      ...(value !== undefined ? { value } : {}),
+    });
+    if (!sent) {
+      clearTimeout(timer);
+      pendingSecretRequests.delete(requestId);
+      reject(new Error("Host bridge unavailable"));
+    }
+  });
+}
 let hasBootstrapped = false;
 let embeddedMounted = false;
 let handshakeResolve: ((data: HostStatePayload | null) => void) | null = null;
@@ -141,6 +177,27 @@ function getAppHostAdapter(): HostAdapter {
   }
   if (!appHostAdapter) {
     appHostAdapter = createSpHostAdapter(PluginAPI);
+  }
+  if (ui.hostAvailable && appHostAdapter.rawPluginApi) {
+    const raw = appHostAdapter.rawPluginApi;
+    if (
+      typeof raw.getSecret !== "function" ||
+      typeof raw.setSecret !== "function"
+    ) {
+      return {
+        ...appHostAdapter,
+        secretsAvailable: true,
+        secrets: {
+          get: (key: string) => requestHostSecret("get", key),
+          set: async (key: string, value: string) => {
+            await requestHostSecret("set", key, value);
+          },
+          delete: async (key: string) => {
+            await requestHostSecret("delete", key);
+          },
+        },
+      };
+    }
   }
   return appHostAdapter;
 }
@@ -1246,6 +1303,19 @@ function setupHostMessageListener(): void {
       ingestHostDiagnosticLogs([data.entry]);
       return;
     }
+    if (data.type === "secret-response") {
+      const pending = pendingSecretRequests.get(data.requestId);
+      if (pending) {
+        clearTimeout(pending.timer);
+        pendingSecretRequests.delete(data.requestId);
+        if (data.ok) {
+          pending.resolve(data.value ?? null);
+        } else {
+          pending.reject(new Error(data.error || "Host secret request failed"));
+        }
+      }
+      return;
+    }
     if (data.type === "host-data-changed") {
       scheduleDataChangedRefresh();
       return;
@@ -1418,6 +1488,17 @@ async function init(): Promise<void> {
 
   const hostState = await performHostHandshake();
   if (hostState) {
+    const raw = host.rawPluginApi;
+    if (
+      raw &&
+      (typeof raw.getSecret !== "function" ||
+        typeof raw.setSecret !== "function")
+    ) {
+      const bridged = getAppHostAdapter();
+      appHostAdapter = bridged;
+      setActiveHost(bridged);
+      ui.config = await loadConfig(bridged);
+    }
     if (hostState.currentTaskId !== undefined) {
       ui.currentTaskId = hostState.currentTaskId;
       setActiveTaskId(ui.currentTaskId);

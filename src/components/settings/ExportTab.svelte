@@ -1,35 +1,25 @@
 <script lang="ts">
-  import { inferProvider } from "../../config.ts";
   import { getLocalTodayStr } from "../../date.ts";
-  import {
-    formatConversationMarkdown,
-    formatConversationTraceJson,
-  } from "../../markdown.ts";
   import { exportSessionsJson } from "../../sessions.ts";
   import { showSnack, ui } from "../../state.svelte.ts";
-  import type { Conversation } from "../../types.ts";
   import type { SettingsDraft } from "./types.ts";
 
   interface Props {
     draft: SettingsDraft;
-    activeConv: Conversation | undefined;
     onDownload: (
       filename: string,
       content: string,
       mimeType: string,
     ) => Promise<void>;
     onImportFile: (file: File) => Promise<void>;
-    onGetDiagnostics: () => unknown;
     onRefreshDebug: () => void;
     onClearDebug: () => void;
   }
 
   let {
     draft = $bindable(),
-    activeConv,
     onDownload,
     onImportFile,
-    onGetDiagnostics,
     onRefreshDebug,
     onClearDebug,
   }: Props = $props();
@@ -48,91 +38,16 @@
       <span>Sync chat history across devices</span>
     </label>
     <p class="sync-hint">
-      When off, chats stay local to this device and no chat data is written to
-      Super Productivity sync (saves SuperSync storage space). Settings, skills
-      and working memory still sync.
+      When off, chats stay local to this device (saves SuperSync storage space).
+      Settings, skills and working memory still sync.
     </p>
   </div>
 
   <div class="settings-field">
-    <label class="checkbox-label">
-      <input
-        id="cfg-export-include-tools"
-        type="checkbox"
-        bind:checked={draft.includeTools}
-      />
-      <span>Include thought &amp; tool traces in Markdown export</span>
-    </label>
     <div class="export-btn-row">
       <button
         type="button"
-        class="btn-secondary"
-        onclick={async () => {
-          if (!activeConv?.messages.length) {
-            showSnack("Nothing to export in this chat.", "INFO");
-            return;
-          }
-          const md = formatConversationMarkdown(activeConv, {
-            includeTools: draft.includeTools,
-          });
-          await onDownload(
-            `chat-${getLocalTodayStr()}.md`,
-            md,
-            "text/markdown",
-          );
-          showSnack("Markdown exported!");
-        }}
-      >
-        Export Chat (.md)
-      </button>
-      <button
-        type="button"
-        id="cfg-export-copy-md"
-        class="btn-secondary"
-        onclick={async () => {
-          if (!activeConv?.messages.length) {
-            showSnack("Nothing to copy in this chat.", "INFO");
-            return;
-          }
-          const md = formatConversationMarkdown(activeConv, {
-            includeTools: draft.includeTools,
-          });
-          try {
-            await navigator.clipboard?.writeText(md);
-            showSnack("Markdown copied to clipboard!");
-          } catch {
-            showSnack("Could not copy to clipboard.", "ERROR");
-          }
-        }}
-      >
-        Copy Markdown
-      </button>
-      <button
-        type="button"
-        class="btn-secondary"
-        onclick={async () => {
-          if (!activeConv?.messages.length) {
-            showSnack("Nothing to export in this chat.", "INFO");
-            return;
-          }
-          const json = formatConversationTraceJson(activeConv, {
-            mode: ui.currentMode === "plan" ? "ASK" : "AUTO",
-            provider: inferProvider(ui.config),
-            model: ui.config?.model || "",
-            diagnostics: onGetDiagnostics(),
-          });
-          await onDownload(
-            `chat-trace-${getLocalTodayStr()}.json`,
-            json,
-            "application/json",
-          );
-          showSnack("Full Trace JSON exported!");
-        }}
-      >
-        Full Trace (.json)
-      </button>
-      <button
-        type="button"
+        id="cfg-export-sessions"
         class="btn-secondary"
         onclick={async () => {
           const json = exportSessionsJson(ui.conversations);
@@ -141,13 +56,14 @@
             json,
             "application/json",
           );
-          showSnack("All sessions exported!");
+          showSnack("Sessions exported!");
         }}
       >
-        Export All Sessions
+        Export (.json)
       </button>
       <button
         type="button"
+        id="cfg-import-sessions"
         class="btn-secondary"
         onclick={() => importInputEl?.click()}
       >
@@ -187,7 +103,7 @@
           class="inspector-text-btn"
           onclick={() => {
             onClearDebug();
-            showSnack("Diagnostic logs cleared.", "INFO");
+            showSnack("Logs cleared.", "INFO");
           }}
         >
           Clear
@@ -216,10 +132,10 @@
               draft.debugText,
               "application/json",
             );
-            showSnack("Diagnostic JSON downloaded!");
+            showSnack("Debug JSON downloaded!");
           }}
         >
-          Download Debug JSON
+          Download
         </button>
       </div>
     </div>

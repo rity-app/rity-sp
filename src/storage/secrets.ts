@@ -111,6 +111,16 @@ export async function loadProviderApiKey(
     }
     if (apiKey) {
       await saveProviderApiKey(pluginAPI, provider, apiKey);
+      if (
+        keySource === "legacy-localStorage" &&
+        typeof localStorage !== "undefined"
+      ) {
+        try {
+          localStorage.removeItem("ai-assistant-api-key");
+        } catch (e) {
+          recordDiagnosticError("storage:removeLocalLegacyApiKey", e);
+        }
+      }
     }
   }
 

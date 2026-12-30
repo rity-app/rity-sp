@@ -17,7 +17,6 @@ import {
   setDiagnosticLogSink,
   setDiagnosticOrigin,
 } from "../src/diagnostics.ts";
-import { formatConversationTraceJson } from "../src/markdown.ts";
 import { fetchWithRetry } from "../src/providers/http.ts";
 import { loadProviderApiKey } from "../src/storage/secrets.ts";
 
@@ -158,7 +157,7 @@ test("fetchWithRetry logs non-OK HTTP responses with sanitized URL", async () =>
   assert.strictEqual(JSON.stringify(errors).includes("secret-query"), false);
 });
 
-test("generateDiagnosticDump v2 and formatConversationTraceJson include diagnostics", () => {
+test("generateDiagnosticDump v2 includes diagnostics and key status", () => {
   recordDiagnosticError("api", "API 401: User not found.");
   const dump = generateDiagnosticDump({
     config: {
@@ -186,18 +185,6 @@ test("generateDiagnosticDump v2 and formatConversationTraceJson include diagnost
   assert.strictEqual(dump.logSummary.errorCount, 1);
   assert.strictEqual(dump.recentErrors.length, 1);
   assert.strictEqual(dump.recentLogs.length, 1);
-
-  const trace = JSON.parse(
-    formatConversationTraceJson(
-      { id: "c1", title: "T", updatedAt: 1, messages: [] },
-      { provider: "openrouter", model: "openai/gpt-4o", diagnostics: dump },
-    ),
-  ) as Record<string, unknown>;
-  assert.ok(trace.diagnostics);
-  assert.strictEqual(
-    (trace.diagnostics as { schemaVersion?: number }).schemaVersion,
-    2,
-  );
   assert.strictEqual(
     sanitizeUrlForDiagnostics("https://example.com/a?token=123"),
     "https://example.com/a",

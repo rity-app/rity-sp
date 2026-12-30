@@ -103,14 +103,9 @@
     skillMode: "plan",
     skillDesc: "",
     skillPrompt: "",
-    includeTools: false,
     debugText: "",
     debugTitle: "Diagnostic Log",
   });
-
-  const activeConv = $derived(
-    ui.conversations?.list.find((c) => c.id === ui.conversations?.activeId),
-  );
 
   async function triggerFileDownload(
     filename: string,
@@ -255,7 +250,6 @@
         skillMode: "plan",
         skillDesc: "",
         skillPrompt: "",
-        includeTools: draft.includeTools,
         debugText: viewer ? viewer.text : buildDebugDumpText(),
         debugTitle: viewer ? viewer.title : "Diagnostic Log",
       };
@@ -580,10 +574,8 @@
     {:else if ui.settingsTab === "export"}
       <ExportTab
         bind:draft
-        {activeConv}
         onDownload={triggerFileDownload}
         onImportFile={handleImportFile}
-        onGetDiagnostics={buildDebugDumpObject}
         onRefreshDebug={() => {
           ui.debugViewer = null;
           draft.debugTitle = "Diagnostic Log";

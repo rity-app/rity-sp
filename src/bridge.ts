@@ -57,7 +57,14 @@ export type IframeToHostMsg =
       turnActions?: string[];
     }
   | { type: "stop-run" }
-  | { type: "clear-logs" };
+  | { type: "clear-logs" }
+  | {
+      type: "secret-request";
+      requestId: string;
+      op: "get" | "set" | "delete";
+      key: string;
+      value?: string;
+    };
 
 export type IframeToHostEnvelope = IframeToHostMsg & {
   channel: typeof BRIDGE_CHANNEL;
@@ -90,6 +97,13 @@ export type HostToIframeMsg =
       hostErrors?: DiagnosticLogEntry[];
     }
   | { type: "host-log"; entry: DiagnosticLogEntry }
+  | {
+      type: "secret-response";
+      requestId: string;
+      ok: boolean;
+      value?: string | null;
+      error?: string;
+    }
   | { type: "mcp-summary"; mcpSummary: McpServerStatus[] }
   | { type: "host-data-changed" }
   | { type: "host-day-change" }
@@ -111,6 +125,7 @@ export type HostToIframeEnvelope = HostToIframeMsg & {
 const HOST_TO_IFRAME_TYPES = [
   "host-state",
   "host-log",
+  "secret-response",
   "mcp-summary",
   "host-data-changed",
   "host-day-change",
@@ -175,6 +190,14 @@ const IframeToHostEnvelopeSchema = z.discriminatedUnion("type", [
   z.looseObject({
     channel: z.literal(BRIDGE_CHANNEL),
     type: z.literal("clear-logs"),
+  }),
+  z.looseObject({
+    channel: z.literal(BRIDGE_CHANNEL),
+    type: z.literal("secret-request"),
+    requestId: z.string(),
+    op: z.enum(["get", "set", "delete"]),
+    key: z.string(),
+    value: z.optional(z.string()),
   }),
 ]);
 

@@ -2,11 +2,7 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { test } from "vite-plus/test";
 import { JSDOM } from "jsdom";
-import {
-  formatConversationMarkdown,
-  formatConversationTraceJson,
-  renderMarkdown,
-} from "../src/markdown.ts";
+import { renderMarkdown } from "../src/markdown.ts";
 
 // Mount a spec-compliant DOM for DOMPurify during markdown tests
 const dom = new JSDOM("<!doctype html><html><body></body></html>");
@@ -106,79 +102,4 @@ test("table rows keep interior empty cells", () => {
   const html = renderMarkdown("| a | | c |\n| --- | --- | --- |\n| 1 | | 3 |");
   assert.strictEqual((html.match(/<th>/g) || []).length, 3);
   assert.strictEqual((html.match(/<td>/g) || []).length, 3);
-});
-
-test("formatConversationMarkdown exports visible turns and compact divider", () => {
-  const md = formatConversationMarkdown({
-    id: "c1",
-    title: "Sprint Planning",
-    messages: [
-      { role: "user", content: "Old message", compacted: true },
-      {
-        role: "assistant",
-        content: "**[Active Context Digest]**\nSummary here",
-        isCompactDigest: true,
-      },
-      { role: "tool", tool_call_id: "c1", content: "{}" },
-      { role: "user", content: "What next?" },
-      { role: "assistant", content: "Start task A." },
-    ],
-  });
-  assert.ok(md.startsWith("# Sprint Planning\n"));
-  assert.ok(md.includes("Old message"));
-  assert.ok(
-    md.includes("*Context compacted — earlier messages hidden from AI*"),
-  );
-  assert.ok(md.includes("## You\n\nWhat next?"));
-  assert.ok(md.includes("## Assistant\n\nStart task A."));
-  assert.ok(!md.includes("tool_call_id"));
-});
-
-test("formatConversationTraceJson includes mode, provider, model, and per-message meta", () => {
-  const json = formatConversationTraceJson(
-    {
-      id: "c1",
-      title: "Trace Test",
-      updatedAt: 1700000000000,
-      tokenStats: {
-        promptTokens: 100,
-        completionTokens: 20,
-        cachedTokens: 50,
-        totalTokens: 120,
-        lastTurnCost: 0.001,
-        sessionCost: 0.001,
-      },
-      messages: [
-        { role: "user", content: "Hi" },
-        {
-          role: "assistant",
-          content: "Hello",
-          meta: {
-            model: "test-model",
-            promptTokens: 100,
-            completionTokens: 20,
-            reasoningTokens: 0,
-            cachedTokens: 50,
-            cost: 0.001,
-            thinkingMs: 120,
-          },
-        },
-      ],
-    },
-    { mode: "ASK", provider: "openrouter", model: "test-model" },
-  );
-  const parsed = JSON.parse(json) as Record<string, unknown>;
-  assert.strictEqual(parsed.mode, "ASK");
-  assert.strictEqual(parsed.provider, "openrouter");
-  assert.strictEqual(parsed.model, "test-model");
-  const msgs = parsed.messages as Array<Record<string, unknown>>;
-  assert.deepStrictEqual(msgs[1]?.meta, {
-    model: "test-model",
-    promptTokens: 100,
-    completionTokens: 20,
-    reasoningTokens: 0,
-    cachedTokens: 50,
-    cost: 0.001,
-    thinkingMs: 120,
-  });
 });

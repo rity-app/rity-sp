@@ -1,10 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "vite-plus/test";
 import {
-  formatConversationMarkdown,
-  formatConversationTraceJson,
-} from "../src/markdown.ts";
-import {
   buildSessionsBundle,
   exportSessionsJson,
   mergeImportedConversations,
@@ -115,20 +111,31 @@ test("JSON export round-trips through parseSessionImport with fresh ids", () => 
 });
 
 test("markdown export can be parsed back into a conversation", () => {
-  const md = formatConversationMarkdown({
-    id: "c1",
-    title: "Sprint Planning",
-    messages: [
-      { role: "user", content: "Old message", compacted: true },
-      {
-        role: "assistant",
-        content: "**[Active Context Digest]**\nSummary here",
-        isCompactDigest: true,
-      },
-      { role: "user", content: "What next?" },
-      { role: "assistant", content: "Start task A." },
-    ],
-  });
+  const md = [
+    "# Sprint Planning",
+    "",
+    "## You",
+    "",
+    "Old message",
+    "",
+    "---",
+    "",
+    "*Context compacted — earlier messages hidden from AI*",
+    "",
+    "## Assistant",
+    "",
+    "**[Active Context Digest]**",
+    "Summary here",
+    "",
+    "## You",
+    "",
+    "What next?",
+    "",
+    "## Assistant",
+    "",
+    "Start task A.",
+    "",
+  ].join("\n");
 
   const result = parseSessionImport(md, {
     filename: "sprint-planning-2026.md",
@@ -296,7 +303,7 @@ test("buildSessionsBundle tolerates a missing conversation list", () => {
 });
 
 test("Full Trace JSON export imports with normalized OpenAI tool_calls and tool results", () => {
-  const traceJson = formatConversationTraceJson({
+  const traceJson = JSON.stringify({
     id: "c_trace",
     title: "Trace Chat",
     messages: [
@@ -307,8 +314,8 @@ test("Full Trace JSON export imports with normalized OpenAI tool_calls and tool 
         tool_calls: [
           {
             id: "tc_1",
-            type: "function",
-            function: { name: "get_tasks", arguments: '{"limit":10}' },
+            name: "get_tasks",
+            arguments: { limit: 10 },
           },
         ],
       },
@@ -316,7 +323,7 @@ test("Full Trace JSON export imports with normalized OpenAI tool_calls and tool 
         role: "tool",
         tool_call_id: "tc_1",
         name: "get_tasks",
-        content: '{"tasks":["A"]}',
+        result: { tasks: ["A"] },
       },
       { role: "assistant", content: "You have 1 task: A." },
     ],
@@ -450,40 +457,61 @@ test("JSON export/import preserves timestamp, meta, and reasoning_details while 
 });
 
 test("markdown import preserves horizontal rules, ignores headings in fences, strips exported details, and restores compact digest", () => {
-  const md = formatConversationMarkdown(
-    {
-      id: "c_md",
-      title: "Rich Markdown",
-      messages: [
-        { role: "user", content: "Old turn", compacted: true },
-        {
-          role: "assistant",
-          content: "**[Active Context Digest]**\nKey decisions",
-          isCompactDigest: true,
-        },
-        {
-          role: "user",
-          content:
-            "Show example:\n```markdown\n## Assistant\nFake heading\n```",
-        },
-        {
-          role: "assistant",
-          content: "Part 1\n\n---\n\nPart 2",
-          steps: [
-            { type: "thought", text: "Thinking...", ms: 1500 },
-            {
-              type: "tool",
-              name: "get_tasks",
-              ok: true,
-              args: {},
-              result: { count: 1 },
-            },
-          ],
-        },
-      ],
-    },
-    { includeTools: true },
-  );
+  const md = [
+    "# Rich Markdown",
+    "",
+    "## You",
+    "",
+    "Old turn",
+    "",
+    "---",
+    "",
+    "*Context compacted — earlier messages hidden from AI*",
+    "",
+    "## Assistant",
+    "",
+    "**[Active Context Digest]**",
+    "Key decisions",
+    "",
+    "## You",
+    "",
+    "Show example:",
+    "```markdown",
+    "## Assistant",
+    "Fake heading",
+    "```",
+    "",
+    "## Assistant",
+    "",
+    "<details>",
+    "<summary>Thought (2s)</summary>",
+    "",
+    "Thinking...",
+    "",
+    "</details>",
+    "",
+    "<details>",
+    "<summary>✓ Tool: get_tasks</summary>",
+    "",
+    "**Arguments**",
+    "```json",
+    "{}",
+    "```",
+    "",
+    "**Result**",
+    "```json",
+    '{ "count": 1 }',
+    "```",
+    "",
+    "</details>",
+    "",
+    "Part 1",
+    "",
+    "---",
+    "",
+    "Part 2",
+    "",
+  ].join("\n");
 
   const imported = parseSessionImport(md).conversations[0];
   assert.ok(imported);

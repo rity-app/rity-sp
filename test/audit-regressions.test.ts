@@ -24,11 +24,7 @@ import {
   generateDiagnosticDump,
   recordDiagnosticError,
 } from "../src/diagnostics.ts";
-import {
-  formatConversationMarkdown,
-  formatConversationTraceJson,
-  renderMarkdown,
-} from "../src/markdown.ts";
+import { renderMarkdown } from "../src/markdown.ts";
 import {
   disconnectAllMcpServers,
   getMcpOpenAITools,
@@ -43,11 +39,7 @@ import {
   serializeSkillsDraft,
 } from "../src/skills.ts";
 import { executeTool, revertToolAction, tools } from "../src/tools.ts";
-import type {
-  Conversation,
-  ConversationsStore,
-  UndoPayload,
-} from "../src/types.ts";
+import type { ConversationsStore, UndoPayload } from "../src/types.ts";
 
 test("createConversation initializes unpriced costs to null (not 0)", () => {
   const conv = createConversation("Test");
@@ -729,76 +721,6 @@ test("create_task with adopt_task_ids infers projectId and unwinds in safe order
   assert.strictEqual(eventLog[2]?.id, "new-parent");
 });
 
-test("formatConversationMarkdown includeTools and formatConversationTraceJson strip internal keys", () => {
-  const conv: Conversation = {
-    id: "c1",
-    title: "Trace Test",
-    messages: [
-      {
-        role: "user",
-        content: "[Skill /today] Expanded",
-        displayContent: "/today",
-        attachments: [
-          {
-            id: "att1",
-            name: "spec.pdf",
-            kind: "pdf",
-            mimeType: "application/pdf",
-            size: 1024,
-            estimatedTokens: 200,
-            base64: "HUGE_BASE64_DATA",
-          },
-        ],
-      },
-      {
-        role: "assistant",
-        content: "",
-        reasoning: "Checking tasks first.",
-        tool_calls: [
-          {
-            id: "tc1",
-            type: "function",
-            function: { name: "get_tasks", arguments: '{"limit":5}' },
-          },
-        ],
-      },
-      {
-        role: "tool",
-        tool_call_id: "tc1",
-        content: JSON.stringify({
-          ok: true,
-          _undo: { type: "secret" },
-          _targetTitle: "hidden",
-        }),
-      },
-      {
-        role: "assistant",
-        content: "All set!",
-        reasoning: "Ready to summarize.",
-      },
-    ],
-  };
-
-  const cleanMd = formatConversationMarkdown(conv);
-  assert.ok(cleanMd.includes("/today"));
-  assert.ok(!cleanMd.includes("Tool: get_tasks"));
-  assert.ok(!cleanMd.includes("Checking tasks first."));
-
-  const fullMd = formatConversationMarkdown(conv, { includeTools: true });
-  assert.ok(fullMd.includes("<summary>Thought</summary>"));
-  assert.ok(fullMd.includes("Checking tasks first."));
-  assert.ok(fullMd.includes("<summary>Tool: get_tasks</summary>"));
-  assert.ok(!fullMd.includes("_undo"));
-  assert.ok(!fullMd.includes("_targetTitle"));
-
-  const trace = JSON.parse(formatConversationTraceJson(conv));
-  assert.strictEqual(trace.title, "Trace Test");
-  assert.strictEqual(trace.messages[0].attachments[0].base64, undefined);
-  assert.strictEqual(trace.messages[2].result._undo, undefined);
-  assert.strictEqual(trace.messages[2].result._targetTitle, undefined);
-  assert.strictEqual(trace.messages[2].result.ok, true);
-});
-
 test("skills draft serialization handles deletions, renames, and reset to defaults", () => {
   // Start from defaults, delete /exam, rename /today -> /morning
   const initial = getEditableSkills({});
@@ -891,53 +813,6 @@ test("batchUpdateForProject { success: false } surfaces errors and skips broken 
     pluginAPI,
   );
   assert.strictEqual(undoOk, false);
-});
-
-test("formatConversationMarkdown with includeTools does not duplicate thoughts when m.steps exists", () => {
-  const conv: Conversation = {
-    id: "c-multi",
-    title: "Multi-Round",
-    messages: [
-      { role: "user", content: "Plan it" },
-      {
-        role: "assistant",
-        content: null,
-        reasoning: "Round 1 thought",
-        tool_calls: [
-          {
-            id: "tc1",
-            type: "function",
-            function: { name: "get_tasks", arguments: "{}" },
-          },
-        ],
-      },
-      { role: "tool", tool_call_id: "tc1", content: "[]" },
-      {
-        role: "assistant",
-        content: "Final plan.",
-        reasoning: "Round 1 thought\n\n---\n\nRound 2 thought",
-        steps: [
-          { type: "thought", text: "Round 1 thought", ms: 2000 },
-          {
-            type: "tool",
-            name: "get_tasks",
-            ok: true,
-            summary: "0 tasks",
-            args: {},
-            result: [],
-          },
-          { type: "thought", text: "Round 2 thought", ms: 1000 },
-        ],
-      },
-    ],
-  };
-
-  const md = formatConversationMarkdown(conv, { includeTools: true });
-  assert.strictEqual((md.match(/Round 1 thought/g) || []).length, 1);
-  assert.strictEqual((md.match(/Round 2 thought/g) || []).length, 1);
-  assert.ok(md.includes("<summary>Thought (2s)</summary>"));
-  assert.ok(md.includes("<summary>✓ Tool: get_tasks — 0 tasks</summary>"));
-  assert.ok(md.includes("Final plan."));
 });
 
 test("generateDiagnosticDump strips API keys, message text, and task titles", () => {

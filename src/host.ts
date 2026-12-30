@@ -545,6 +545,65 @@ function setupMessageBridge(): void {
       case "clear-logs":
         clearDiagnosticErrors();
         break;
+
+      case "secret-request": {
+        const { requestId, op, key, value } = data;
+        try {
+          if (op === "get") {
+            if (typeof PluginAPI.getSecret !== "function") {
+              postToIframe({
+                type: "secret-response",
+                requestId,
+                ok: false,
+                error: "Host getSecret unavailable",
+              });
+              break;
+            }
+            const res = await PluginAPI.getSecret(key);
+            postToIframe({
+              type: "secret-response",
+              requestId,
+              ok: true,
+              value: res ?? null,
+            });
+          } else if (op === "set") {
+            if (typeof PluginAPI.setSecret !== "function") {
+              postToIframe({
+                type: "secret-response",
+                requestId,
+                ok: false,
+                error: "Host setSecret unavailable",
+              });
+              break;
+            }
+            await PluginAPI.setSecret(key, value ?? "");
+            postToIframe({ type: "secret-response", requestId, ok: true });
+          } else {
+            if (typeof PluginAPI.deleteSecret === "function") {
+              await PluginAPI.deleteSecret(key);
+            } else if (typeof PluginAPI.setSecret === "function") {
+              await PluginAPI.setSecret(key, "");
+            } else {
+              postToIframe({
+                type: "secret-response",
+                requestId,
+                ok: false,
+                error: "Host deleteSecret unavailable",
+              });
+              break;
+            }
+            postToIframe({ type: "secret-response", requestId, ok: true });
+          }
+        } catch (err) {
+          postToIframe({
+            type: "secret-response",
+            requestId,
+            ok: false,
+            error: err instanceof Error ? err.message : String(err),
+          });
+        }
+        break;
+      }
     }
   };
   window.addEventListener("message", messageBridgeHandler);

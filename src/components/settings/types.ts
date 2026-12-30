@@ -45,7 +45,6 @@ export interface SettingsDraft {
   skillMode: "plan" | "build";
   skillDesc: string;
   skillPrompt: string;
-  includeTools: boolean;
   debugText: string;
   debugTitle: string;
 }

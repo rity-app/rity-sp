@@ -875,3 +875,109 @@ test("host bridge forwards hostLogs on handshake, streams host-log envelopes, an
     g.PluginAPI = prevPluginAPI;
   }
 });
+
+test("host bridge secret-request handles get, set, and delete via PluginAPI secret store", async () => {
+  const g = globalThis as Record<string, unknown>;
+  const prevWindow = g.window;
+  const prevPluginAPI = g.PluginAPI;
+  const postedToIframe: Array<{ payload: Record<string, unknown> }> = [];
+  const secrets: Record<string, string> = {};
+  let unloadCallback: (() => void) | null = null;
+  let handler: ((ev: MessageEvent) => Promise<void> | void) | null = null;
+
+  const mockIframeSource = {
+    closed: false,
+    postMessage(payload: Record<string, unknown>) {
+      postedToIframe.push({ payload });
+    },
+  };
+
+  g.window = {
+    location: { origin: "https://app.local" },
+    addEventListener(
+      type: string,
+      fn: (ev: MessageEvent) => Promise<void> | void,
+    ) {
+      if (type === "message") handler = fn;
+    },
+    removeEventListener() {},
+  };
+
+  g.PluginAPI = {
+    Hooks: {},
+    registerHook() {},
+    onUnload(cb: () => void) {
+      unloadCallback = cb;
+    },
+    loadSyncedData: async () => null,
+    persistDataSynced: async () => {},
+    listSyncedDataKeys: async () => [],
+    getSecret: async (k: string) => secrets[k] ?? null,
+    setSecret: async (k: string, v: string) => {
+      secrets[k] = v;
+    },
+    deleteSecret: async (k: string) => {
+      delete secrets[k];
+    },
+    getTasks: async () => [],
+    getAllProjects: async () => [],
+    getAllTags: async () => [],
+    getActiveWorkContext: async () => null,
+    getDayContext: async () => ({
+      todayStr: "2026-12-31",
+      startOfNextDayDiffMs: 0,
+    }),
+  };
+
+  try {
+    registerHostFeatures();
+    assert.ok(handler);
+    const dispatch = async (data: Record<string, unknown>) => {
+      await handler?.({
+        origin: "https://app.local",
+        source: mockIframeSource,
+        data: { channel: BRIDGE_CHANNEL, ...data },
+      } as unknown as MessageEvent);
+    };
+
+    await dispatch({ type: "handshake" });
+    postedToIframe.length = 0;
+
+    await dispatch({
+      type: "secret-request",
+      requestId: "r1",
+      op: "set",
+      key: "apiKey:openrouter",
+      value: "sk-or-v1-new-93c1",
+    });
+    assert.strictEqual(secrets["apiKey:openrouter"], "sk-or-v1-new-93c1");
+    assert.strictEqual(postedToIframe.at(-1)?.payload.type, "secret-response");
+    assert.strictEqual(postedToIframe.at(-1)?.payload.requestId, "r1");
+    assert.strictEqual(postedToIframe.at(-1)?.payload.ok, true);
+
+    await dispatch({
+      type: "secret-request",
+      requestId: "r2",
+      op: "get",
+      key: "apiKey:openrouter",
+    });
+    assert.strictEqual(
+      postedToIframe.at(-1)?.payload.value,
+      "sk-or-v1-new-93c1",
+    );
+
+    await dispatch({
+      type: "secret-request",
+      requestId: "r3",
+      op: "delete",
+      key: "apiKey:openrouter",
+    });
+    assert.strictEqual(secrets["apiKey:openrouter"], undefined);
+    assert.strictEqual(postedToIframe.at(-1)?.payload.ok, true);
+  } finally {
+    if (unloadCallback) (unloadCallback as unknown as () => void)();
+    clearDiagnosticErrors();
+    g.window = prevWindow;
+    g.PluginAPI = prevPluginAPI;
+  }
+});

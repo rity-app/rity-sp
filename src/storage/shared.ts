@@ -36,20 +36,21 @@ export function toStorageApi(input: StorageInput): StoragePluginAPI {
   if (!isHostAdapter(input)) return input;
   const raw = input.rawPluginApi;
   const hasRaw = raw !== undefined;
+  const bridged = input.secretsAvailable === true;
   const storage: StoragePluginAPI = {
     loadSyncedData: (key?: string) => input.storage.get(key),
     persistDataSynced: (data: string, key?: string) =>
       input.storage.set(data, key),
     listSyncedDataKeys: (prefix?: string) => input.storage.listKeys(prefix),
   };
-  if (!hasRaw || typeof raw.getSecret === "function") {
+  if (bridged || !hasRaw || typeof raw.getSecret === "function") {
     storage.getSecret = (key: string) => input.secrets.get(key);
   }
-  if (!hasRaw || typeof raw.setSecret === "function") {
+  if (bridged || !hasRaw || typeof raw.setSecret === "function") {
     storage.setSecret = (key: string, value: string) =>
       input.secrets.set(key, value);
   }
-  if (!hasRaw || typeof raw.deleteSecret === "function") {
+  if (bridged || !hasRaw || typeof raw.deleteSecret === "function") {
     storage.deleteSecret = (key: string) => input.secrets.delete(key);
   }
   return storage;
