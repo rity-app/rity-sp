@@ -321,7 +321,7 @@ function flushQueuedPendingAction(): void {
   if (!prompt) return;
   if (ui.errorBanner || lastTurnHadErrorOrAbort) {
     ui.composerDraft = prompt;
-    showSnack("Previous turn stopped — action placed in composer.", "INFO");
+    showSnack("Previous turn stopped. Action placed in composer.", "INFO");
     return;
   }
   const safeMode = getSafePendingActionMode(next);
@@ -1462,7 +1462,7 @@ async function init(): Promise<void> {
   if (pendingAction) {
     if (ui.isProcessing) {
       queuedPendingAction = pendingAction;
-      showSnack("Turn in progress — queued your action to run next.", "INFO");
+      showSnack("Turn in progress. Action queued to run next.", "INFO");
     } else {
       const prompt = formatPendingActionPrompt(pendingAction);
       if (prompt) {

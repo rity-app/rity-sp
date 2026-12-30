@@ -185,7 +185,7 @@
               >
                 Google AI Studio
               </a>
-              — or choose <strong>Custom / Ollama</strong> locally (no key
+              or choose <strong>Custom / Ollama</strong> locally (no key
               needed).
             </li>
             <li>Open Settings, pick your provider, and paste your key.</li>
@@ -249,7 +249,7 @@
             (direct) permissions
           </div>
           <p class="welcome-ai-notice">
-            AI-powered assistant using your configured model — review proposed
+            AI-powered assistant using your configured model. Review proposed
             actions before applying.
           </p>
         </div>

@@ -292,7 +292,7 @@ function formatRetainedNote(
 ): string {
   const name = att?.name || "file";
   const kind = att?.kind || "binary";
-  return `[Previously attached ${kind}: ${name} — binary omitted from older turn]`;
+  return `[Previously attached ${kind}: ${name} (binary omitted from older turn)]`;
 }
 
 export type OpenAiContentPart =

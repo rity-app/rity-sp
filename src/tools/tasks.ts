@@ -668,7 +668,7 @@ async function updateSingleTask(
 
   const warning =
     plannedMs === null && item.due_day !== undefined && existing?.remindAt
-      ? "Existing reminder could not be cleared via Super Productivity's plugin API — clear it manually in the app."
+      ? "Existing reminder could not be cleared via Super Productivity's plugin API. Clear it manually in the app."
       : undefined;
 
   return {
@@ -1286,7 +1286,7 @@ export const TASK_TOOL_HANDLERS: Record<string, ToolHandler> = {
           ...(existing?.remindAt
             ? {
                 warning:
-                  "Existing reminder could not be cleared via Super Productivity's plugin API — clear it manually in the app.",
+                  "Existing reminder could not be cleared via Super Productivity's plugin API. Clear it manually in the app.",
               }
             : {}),
         });

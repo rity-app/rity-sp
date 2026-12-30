@@ -331,8 +331,8 @@
           class="mode-indicator {ui.currentMode}"
           title={
             ui.currentMode === "plan"
-              ? "ASK (Supervised) — reads run freely, writes propose a Plan Diff card (Shift+Tab)"
-              : "AUTO (Direct) — writes apply immediately with 1-click Undo (Shift+Tab)"
+              ? "ASK (Supervised): reads run freely, writes propose a Plan Diff card (Shift+Tab)"
+              : "AUTO (Direct): writes apply immediately with 1-click Undo (Shift+Tab)"
           }
           onclick={onToggleMode}
         >

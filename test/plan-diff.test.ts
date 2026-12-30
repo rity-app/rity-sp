@@ -613,7 +613,7 @@ describe("PlanDiffCard & propose_actions", () => {
       }),
     );
     expect(appliedLlm[2]?.content).toBe(
-      `${rawTool}\n[Card status: applied — created/updated task_ids: GMTzRUBDHWerKamtnv0wJ; 1 skipped; 0 failed]`,
+      `${rawTool}\n[Card status: applied (created/updated task_ids: GMTzRUBDHWerKamtnv0wJ; 1 skipped; 0 failed)]`,
     );
 
     const memoryOnlyApplied = getLlmMessages(
@@ -640,7 +640,7 @@ describe("PlanDiffCard & propose_actions", () => {
       }),
     );
     expect(memoryOnlyApplied[2]?.content).toBe(
-      `${rawTool}\n[Card status: applied — 1 applied; 0 skipped; 1 failed]`,
+      `${rawTool}\n[Card status: applied (1 applied; 0 skipped; 1 failed)]`,
     );
 
     const revertedLlm = getLlmMessages(
@@ -733,7 +733,7 @@ describe("PlanDiffCard & propose_actions", () => {
     expect(llm[2]?.content).toBe(JSON.stringify({ error: "invalid args" }));
     expect(llm[4]?.content).toContain("earlier-turn output trimmed");
     expect(llm[4]?.content).toContain(
-      "\n[Card status: applied — created/updated task_ids: task_99; 0 skipped; 0 failed]",
+      "\n[Card status: applied (created/updated task_ids: task_99; 0 skipped; 0 failed)]",
     );
   });
 
@@ -832,7 +832,7 @@ describe("PlanDiffCard & propose_actions", () => {
 
     const llm = getLlmMessages(msgs);
     expect(llm[2]?.content).toBe(
-      `${okTool}\n[Card status: applied — created/updated task_ids: t_1, t_2, t_3; 0 skipped; 0 failed]`,
+      `${okTool}\n[Card status: applied (created/updated task_ids: t_1, t_2, t_3; 0 skipped; 0 failed)]`,
     );
     expect(llm[4]?.content).toBe(errTool);
   });
@@ -899,7 +899,7 @@ describe("PlanDiffCard & propose_actions", () => {
     const llm = getLlmMessages(msgs);
     expect(llm[2]?.content).toBe(tool1);
     expect(llm[4]?.content).toBe(
-      `${tool2}\n[Card status: applied — created/updated task_ids: t_parent, t_child; 0 skipped; 0 failed]`,
+      `${tool2}\n[Card status: applied (created/updated task_ids: t_parent, t_child; 0 skipped; 0 failed)]`,
     );
   });
 });

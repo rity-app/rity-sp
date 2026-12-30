@@ -254,7 +254,7 @@ export async function loadCatalogIntoState(
       models: [],
       message:
         apiKey || PROVIDERS[provider]?.requiresApiKey === false
-          ? "Could not load models — check Base URL and API key"
+          ? "Could not load models. Check Base URL and API key"
           : "Enter an API key to fetch available models",
     };
   }

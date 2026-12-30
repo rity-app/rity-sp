@@ -112,7 +112,7 @@ function formatProposalStatusSuffix(proposal: ActionProposal): string {
   if (revertedCount > 0) {
     parts.push(`${revertedCount} reverted`);
   }
-  return `\n[Card status: applied — ${parts.join("; ")}]`;
+  return `\n[Card status: applied (${parts.join("; ")})]`;
 }
 
 export function getLlmMessages(
