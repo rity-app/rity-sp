@@ -24,7 +24,7 @@ Super Productivity plugin (manifest v1) written in strict TypeScript 7 (`strict:
 │   ├── components/
 │   │   ├── settings/
 │   │   │   ├── ConnectionTab.svelte # Provider, API key, base URL & model catalog selector
-│   │   │   ├── ExportTab.svelte     # Markdown/JSON export, session import & diagnostic log viewer
+│   │   │   ├── ExportTab.svelte     # Chat sync toggle, .json export, .json/.md import & diagnostic log viewer
 │   │   │   ├── ModelTab.svelte      # Reasoning effort/budget, OpenRouter & Google options
 │   │   │   ├── PromptTab.svelte     # Custom rules, MCP endpoints, masked Bearer tokens & base prompt
 │   │   │   ├── SkillsTab.svelte     # Slash-command skills manager & editor
@@ -57,12 +57,12 @@ Super Productivity plugin (manifest v1) written in strict TypeScript 7 (`strict:
 │   ├── config.ts          # Provider presets, prompt builders, optional pricing calculation
 │   ├── conversations.ts   # Pure conversation tab CRUD & message edit/delete/rerun/prune helpers
 │   ├── date.ts            # Date and timeblock parsing (HH:MM / YYYY-MM-DD -> ms timestamp)
-│   ├── diagnostics.ts     # Privacy-safe diagnostic dump & redacted error ring buffer
+│   ├── diagnostics.ts     # Schema v2 structured logging (iframe + host), redaction & triage header
 │   ├── host-adapter.ts    # Typed HostAdapter wrapper over PluginAPI (incl. http.fetch)
 │   ├── host.ts            # Host-side background runner & MCP manager (bundled to plugin.js)
 │   ├── embed.ts           # @rity/embed public mountRity() library entry (zero import side effects)
 │   ├── main.ts            # Plugin iframe auto-bootstrap entry (calls startBootstrap() on #app)
-│   ├── markdown.ts        # GFM Markdown renderer (marked + DOMPurify), MD exporter (with optional traces) & JSON trace exporter
+│   ├── markdown.ts        # GFM Markdown renderer (marked + DOMPurify) and compaction marker
 │   ├── mcp.ts             # HTTP/SSE Model Context Protocol (MCP) client
 │   ├── models.ts          # Live provider model catalog & dynamic reasoning metadata
 │   ├── sessions.ts        # Session .json bundle export, .json/.md import & merge
@@ -88,6 +88,7 @@ Super Productivity plugin (manifest v1) written in strict TypeScript 7 (`strict:
 │   ├── audit-hardening.test.ts
 │   ├── audit-regressions.test.ts
 │   ├── date.test.ts
+│   ├── diagnostics.test.ts
 │   ├── embed.test.ts
 │   ├── eval-stats.test.ts
 │   ├── host-bridge.test.ts
@@ -127,7 +128,7 @@ Super Productivity plugin (manifest v1) written in strict TypeScript 7 (`strict:
    - Working Memory is injected as a second system prompt (live via `resolveMemory()`), and `/compact` compacts chat history without modifying Working Memory.
    - `getLlmMessages()` trims completed prior-turn `reasoning`/`reasoning_details`/`thoughtSignature`, trims large `tool` outputs (>700 chars), and strips binary `base64`/`dataUrl` attachments from turns strictly before the second-to-last user message by default (`config.trimPriorHistory !== false`).
    - OpenRouter requests send top-level `cache_control: { type: "ephemeral" }` (automatic moving cache breakpoint across Anthropic, OpenAI, and Google models) and per-conversation `session_id` / `x-session-id`, and prefer authoritative `usage.cost` when returned.
-   - `generateDiagnosticDump()` (`src/diagnostics.ts`) is strictly privacy-safe: it exports sanitized settings, catalog/context counts, per-turn token/cache metrics, and a redacted error ring buffer — never message text, task titles, Working Memory content, or API keys.
+   - `generateDiagnosticDump()` (`src/diagnostics.ts`) is privacy-safe: it exports schema v2 sanitized settings, secret/bridge triage header, catalog/context counts, per-turn token/cache metrics, redacted `mcpStatus`, and structured iframe/host ring-buffer logs without message text, task titles, Working Memory content, or API keys.
 4. **Zero Hardcoded Models or Parameter Fallbacks:**
    - Default provider is `openrouter` (`https://openrouter.ai/api/v1`), with presets for `google` (`https://generativelanguage.googleapis.com/v1beta`, native REST) and `custom`.
    - Models are always fetched dynamically from the provider; optional parameters (`temperature`, `max_tokens`, thinking effort/budget) are omitted unless explicitly set.
